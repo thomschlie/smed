@@ -32,7 +32,7 @@ The client speaks first:
 smed answers with its own `hello`, then a `state` message, and with API 2 an `lcd` message:
 
 ```json
-{"type":"hello","api":2,"server":"smed 0.2.0"}
+{"type":"hello","api":2,"server":"smed 0.2.1"}
 {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false,"lcd":true}
 {"type":"lcd","owner":false,"brightness":100,"text_size":"small","theme":"light"}
 ```
@@ -40,7 +40,7 @@ smed answers with its own `hello`, then a `state` message, and with API 2 an `lc
 With `"api":1` the same handshake is `hello` and `state` without the `lcd` field:
 
 ```json
-{"type":"hello","api":1,"server":"smed 0.2.0"}
+{"type":"hello","api":1,"server":"smed 0.2.1"}
 {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false}
 ```
 
@@ -129,8 +129,9 @@ and a re-plug of the device, but not a restart of smed.
 | `get_state` | — | smed answers with `state` |
 | `set_icon` | `id`, and `svg` (SVG source) or `png` (base64 PNG) | *API 2.* Keep an icon under `id` for this connection; replaces one with the same `id` |
 | `set_commands` | `app` {`name`, `icon`?}, `commands` [{`id`, `label`, `icon`?}] | *API 2.* The application and its command catalogue; replaces the previous ones |
-| `set_environments` | `environments` [{`id`, `name`, `keys` {key name: command `id`}}] | *API 2.* The environments and which command each key runs in them; replaces the previous ones |
+| `set_environments` | `environments` [{`id`, `name`, `keys` {key name: command `id`}, `long_keys`? {key name: command `id`}}] | *API 2.* The environments and which command each key runs in them, and (`long_keys`, since 0.2.1) on a long press; replaces the previous ones |
 | `set_environment` | `id` | *API 2.* Use environment `id` (from `set_environments`): its labels show, its keys run their commands |
+| `set_unavailable` | `commands` [command `id`] | *API 2, since 0.2.1.* The commands that cannot run now; their tiles are drawn greyed out. Replaces the previous list |
 | `focus` | `on` (bool) | *API 2.* This client's window got or lost the input focus |
 | `set_lcd` | `brightness`?, `text_size`?, `theme`? | *API 2.* Change the LCD settings, for every client, until smed restarts; smed answers with `lcd` |
 | `get_screen` | — | *API 2.* smed answers with `screen` |
@@ -151,13 +152,20 @@ label. **smed draws it** from what clients send; a client sends no pictures of p
   command's `label` and `icon`. A key with no command, or with a command `id` smed does not
   know, shows an empty tile; an icon `id` smed does not know is left out. Only the keys 1–12 have tiles;
   other key names in `keys` are kept for later versions.
+- **Long press** (since 0.2.1). A key in the environment's `long_keys` also shows that
+  command's icon small in the tile's top-right corner (a dot if the command has no icon), also
+  on a key with no command of its own; see "Commands" for what a long press sends.
+- **Commands that cannot run now** (since 0.2.1). The commands of the client's last
+  `set_unavailable` are drawn greyed out: icon and label faded on the tile, or only the small
+  icon for a long-press command. This is drawing only: smed still sends `command` for them, and
+  the client decides. An empty list means every command can run.
 - **Icons.** SVG is drawn without text elements and without raster images inside it.
   `currentColor` is drawn in the theme's text colour, unless the SVG's root sets `color`;
   icons with fixed colours keep them. A PNG is scaled to fit; it may be at most 512×512 pixels. Icons are square-fitted and
   belong to the connection: send them before the commands that use them, and again after a
   reconnect. An icon that does not parse gets an `error`.
-- **Replace, not patch.** Each `set_commands`, `set_environments` replaces that part
-  completely; when the client disconnects, smed forgets everything it sent.
+- **Replace, not patch.** Each `set_commands`, `set_environments`, `set_unavailable` replaces
+  that part completely; when the client disconnects, smed forgets everything it sent.
 - **Settings.** `brightness`, `text_size` and `theme` are smed's, shared by all clients:
   from smed's config file at start (`$XDG_CONFIG_HOME/smed/config.toml`, section `[lcd]`),
   changed by `set_lcd` until smed restarts. smed never writes the file.
@@ -170,6 +178,13 @@ label. **smed draws it** from what clients send; a client sends no pictures of p
 {"type":"focus","on":true}
 ```
 
+A long press of key 1 drawing a rectangle instead, and Undo with nothing to undo:
+
+```json
+{"type":"set_environments","environments":[{"id":"sketch","name":"Sketch","keys":{"1":"sketch.line"},"long_keys":{"1":"sketch.rectangle"}}]}
+{"type":"set_unavailable","commands":["edit.undo"]}
+```
+
 ### Commands
 
 The key assignment is the client's catalogue as smed shows it: when a key 1–12 goes down and
@@ -180,7 +195,9 @@ the environment in use assigns a command to it, smed sends the client that has t
 ```
 
 right after the `key` event, which every client still gets. `press` is the key's (`"short"` or
-`"long"`, as with `key`); what a long press of a command key means is the client's choice. A
+`"long"`, as with `key`). On a long press of a key in the environment's `long_keys` (since
+0.2.1), `id` is that command; on any other key a long press sends the key's own command, and
+what it means is the client's choice. A
 client that registers commands should act on `command` and ignore `key` for 1–12. Keys without
 a command send `key` only. Switch environments with
 
@@ -190,11 +207,13 @@ a command send `key` only. Switch environments with
 
 `smectl demo-page` shows this with two environments of one catalogue. Key 11's command makes
 smectl switch to the other one, and the same keys show other commands; keys the environment
-leaves free are empty tiles with their number:
+leaves free are empty tiles with their number. In Demo, keys 1 and 10 have a long-press
+command (Rectangle with its icon, and "Text only" without one: a dot); in Shapes, smectl marks
+Redo as unavailable:
 
-![Environment Demo: commands on all keys but 12](lcd-demo.png)
+![Environment Demo: commands on all keys but 12, long-press commands on keys 1 and 10](lcd-demo.png)
 
-![Environment Shapes, after key 11: some of the same commands on other keys, the rest empty](lcd-shapes.png)
+![Environment Shapes, after key 11: some of the same commands on other keys, Redo greyed out, the rest empty](lcd-shapes.png)
 
 A client that keeps a key assignment of its own (one its users edit) can use the LCD for
 display only: it sends its assignment as an environment, so the keys show its labels, runs its
@@ -208,8 +227,12 @@ after it, and the connection stays:
 - `set_commands`: an icon `id` not sent with `set_icon` (the tile shows no icon);
 - `set_environments`: a command `id` not in the catalogue (that key stays empty), or a name in
   `keys` that is no key (`"13"`); names of keys without a tile (`"t"`, `"v1"`) are kept quietly;
+  the same for `long_keys` (that key has no long-press command);
 - `set_environment`: an `id` not among the environments: nothing changes;
 - `set_icon`: SVG or PNG that does not parse, or a PNG over 512×512: the icon is not kept.
+
+`set_unavailable` gets no `error` for an `id` that is not in the catalogue: the list is kept as
+sent, and such a command is drawn greyed out once a later `set_commands` adds it.
 
 Send `set_icon` before `set_commands` and the catalogue before `set_environments`, so nothing
 is reported that is only out of order.
@@ -218,7 +241,7 @@ is reported that is only out of order.
 
 ```text
 > {"type":"hello","api":1,"client":"smectl"}
-< {"type":"hello","api":1,"server":"smed 0.2.0"}
+< {"type":"hello","api":1,"server":"smed 0.2.1"}
 < {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false}
 < {"type":"motion","t":[0,-12,3],"r":[5,0,0]}
 < {"type":"key","key":"lock","id":27,"press":"short","down":true}
@@ -232,7 +255,7 @@ With API 2:
 
 ```text
 > {"type":"hello","api":2,"client":"smectl"}
-< {"type":"hello","api":2,"server":"smed 0.2.0"}
+< {"type":"hello","api":2,"server":"smed 0.2.1"}
 < {"type":"state","device":null,"lock":false,"lcd":false}
 < {"type":"lcd","owner":false,"brightness":100,"text_size":"small","theme":"light"}
 > {"type":"focus","on":true}

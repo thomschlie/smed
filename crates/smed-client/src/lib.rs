@@ -213,6 +213,10 @@ pub struct Environment {
     pub name: String,
     #[serde(default)]
     pub keys: BTreeMap<String, String>,
+    /// The command a long press of a key runs instead, in the same form as `keys`; shown small
+    /// on the key's tile (since 0.2.1).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub long_keys: BTreeMap<String, String>,
 }
 
 impl Environment {
@@ -222,6 +226,7 @@ impl Environment {
             id: id.into(),
             name: name.into(),
             keys: BTreeMap::new(),
+            long_keys: BTreeMap::new(),
         }
     }
 
@@ -229,6 +234,13 @@ impl Environment {
     /// from `set_commands`).
     pub fn with_key(mut self, key: impl Into<String>, command: impl Into<String>) -> Self {
         self.keys.insert(key.into(), command.into());
+        self
+    }
+
+    /// The same environment with a long press of `key` running `command` (an `id` from
+    /// `set_commands`) instead of the one from `keys` (since 0.2.1).
+    pub fn with_long_key(mut self, key: impl Into<String>, command: impl Into<String>) -> Self {
+        self.long_keys.insert(key.into(), command.into());
         self
     }
 }
@@ -338,6 +350,11 @@ pub enum ClientMessage {
     /// API 2: show environment `id` (from `set_environments`); its keys run their commands.
     SetEnvironment {
         id: String,
+    },
+    /// API 2: the commands that cannot run now (since 0.2.1); their tiles are drawn greyed out.
+    /// Replaces the previous list; an empty one means every command can run.
+    SetUnavailable {
+        commands: Vec<String>,
     },
     /// API 2: this client's window got (`true`) or lost (`false`) the input focus.
     Focus {
@@ -638,6 +655,15 @@ impl Client {
         })
     }
 
+    /// Tells smed which commands (`id`s from `set_commands`) cannot run now (API 2, since
+    /// 0.2.1): their tiles are drawn greyed out. Replaces the previous list; send an empty one
+    /// when every command can run again. smed still sends `command` for them.
+    pub fn set_unavailable<S: AsRef<str>>(&mut self, commands: &[S]) -> io::Result<()> {
+        self.send(&ClientMessage::SetUnavailable {
+            commands: commands.iter().map(|c| c.as_ref().to_owned()).collect(),
+        })
+    }
+
     /// Shows environment `id` (from `set_environments`) on the keys and the LCD (API 2).
     pub fn set_environment(&mut self, id: &str) -> io::Result<()> {
         self.send(&ClientMessage::SetEnvironment { id: id.to_owned() })
@@ -707,10 +733,10 @@ mod tests {
     #[test]
     fn server_messages_match_the_spec() {
         round_trip_server(
-            r#"{"type":"hello","api":1,"server":"smed 0.2.0"}"#,
+            r#"{"type":"hello","api":1,"server":"smed 0.2.1"}"#,
             ServerMessage::Hello {
                 api: 1,
-                server: "smed 0.2.0".into(),
+                server: "smed 0.2.1".into(),
             },
         );
         round_trip_server(
@@ -757,10 +783,10 @@ mod tests {
             },
         );
         round_trip_server(
-            r#"{"type":"hello","api":2,"server":"smed 0.2.0"}"#,
+            r#"{"type":"hello","api":2,"server":"smed 0.2.1"}"#,
             ServerMessage::Hello {
                 api: 2,
-                server: "smed 0.2.0".into(),
+                server: "smed 0.2.1".into(),
             },
         );
         round_trip_server(
@@ -867,7 +893,24 @@ mod tests {
                             .into_iter()
                             .map(|(k, v)| (k.into(), v.into()))
                             .collect(),
+                        long_keys: BTreeMap::new(),
                     }],
+                },
+            ),
+            (
+                r#"{"type":"set_environments","environments":[{"id":"sketch","name":"Sketch","keys":{"1":"sketch.line"},"long_keys":{"1":"sketch.rectangle"}}]}"#,
+                ClientMessage::SetEnvironments {
+                    environments: vec![
+                        Environment::new("sketch", "Sketch")
+                            .with_key("1", "sketch.line")
+                            .with_long_key("1", "sketch.rectangle"),
+                    ],
+                },
+            ),
+            (
+                r#"{"type":"set_unavailable","commands":["edit.undo"]}"#,
+                ClientMessage::SetUnavailable {
+                    commands: vec!["edit.undo".into()],
                 },
             ),
             (

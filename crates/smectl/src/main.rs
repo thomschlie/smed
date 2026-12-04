@@ -100,8 +100,8 @@ fn run() -> Result<(), String> {
             need_lcd_api(&client)?;
             demo::send(&mut client).map_err(|e| e.to_string())?;
             eprintln!(
-                "smectl: demo page sent; key 11 switches the environment; it stays while \
-                 smectl runs (Ctrl-C ends it)"
+                "smectl: demo page sent; key 11 switches the environment, keys 1 and 10 have \
+                 a long-press command; it stays while smectl runs (Ctrl-C ends it)"
             );
             loop {
                 match client.next_message().map_err(|e| e.to_string())? {
@@ -113,6 +113,9 @@ fn run() -> Result<(), String> {
                         {
                             let other = demo::other_environment(env);
                             client.set_environment(other).map_err(|e| e.to_string())?;
+                            client
+                                .set_unavailable(demo::unavailable(other))
+                                .map_err(|e| e.to_string())?;
                         }
                     }
                     None => return Err("smed closed the connection".into()),

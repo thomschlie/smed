@@ -17,3 +17,9 @@ workspace = true
 serde.workspace = true
 serde_json.workspace = true
 base64.workspace = true
+
+# A new message goes before `ClientMessage::Unknown` (serde wants `#[serde(other)]` last), which
+# moves the implicit discriminants of the variants after it. Nobody can read them: `as` casts
+# need an enum whose variants all have no fields, and ClientMessage's have fields.
+[package.metadata.cargo-semver-checks.lints]
+enum_no_repr_variant_discriminant_changed = "allow"
