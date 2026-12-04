@@ -503,6 +503,7 @@ impl Shared {
                 error = outcome.error;
                 outcome.redraw
             }
+            ClientMessage::SetUnavailable { commands } => state.lcd.set_unavailable(id, commands),
             ClientMessage::Focus { on } => {
                 let changed = state.lcd.focus(id, on);
                 if changed {
@@ -544,11 +545,12 @@ impl Shared {
 
 /// Whether `line` is one of the message types API 2 added.
 fn is_api_2_type(line: &str) -> bool {
-    const TYPES: [&str; 7] = [
+    const TYPES: [&str; 8] = [
         "set_icon",
         "set_commands",
         "set_environments",
         "set_environment",
+        "set_unavailable",
         "focus",
         "set_lcd",
         "get_screen",
@@ -823,6 +825,9 @@ mod tests {
                 r#"{"type":"focus","on":true}"#,
                 r#"{"type":"set_lcd","theme":"blue"}"#,
                 r#"{"type":"set_environment"}"#,
+                r#"{"type":"set_unavailable","commands":["line"]}"#,
+                // Malformed: only the type tells an API 1 client to ignore it.
+                r#"{"type":"set_unavailable","commands":"line"}"#,
                 r#"{"type":"get_screen"}"#,
                 &format!(
                     r#"{{"type":"set_icon","id":"big","png":"{}"}}"#,
@@ -1275,6 +1280,54 @@ mod tests {
                 "every client gets the key"
             );
         }
+    }
+
+    #[test]
+    fn a_long_press_sends_the_long_command_and_unavailable_greys_the_tile() {
+        let shared = Shared::new();
+        let (mut owner, mut owner_reader) = hello(&shared, 2, "app");
+        let seen = exchange(
+            &mut owner,
+            &mut owner_reader,
+            &[
+                r#"{"type":"set_commands","app":{"name":"App"},"commands":[{"id":"line","label":"Line"},{"id":"box","label":"Box"}]}"#,
+                r#"{"type":"set_environments","environments":[{"id":"sketch","name":"Sketch","keys":{"1":"line"},"long_keys":{"1":"box"}}]}"#,
+                r#"{"type":"focus","on":true}"#,
+            ],
+        );
+        assert_eq!(seen, vec![lcd(true, 100)]);
+        shared.state().lcd_dirty = false;
+        let seen = exchange(
+            &mut owner,
+            &mut owner_reader,
+            &[r#"{"type":"set_unavailable","commands":["box","later"]}"#],
+        );
+        assert!(seen.is_empty(), "no error for an unknown id: {seen:?}");
+        assert!(shared.state().lcd_dirty, "redrawn");
+        let page = shared.state().lcd.page();
+        assert!(!page.tiles[0].as_ref().unwrap().unavailable);
+        assert!(page.long[0].as_ref().unwrap().unavailable);
+
+        // Key 1 short, then long.
+        let device = Arc::new(Fake::with_reports([
+            keys_report(0x1c, &[13]),
+            keys_report(0x1c, &[]),
+            keys_report(0x1d, &[13]),
+            keys_report(0x1d, &[]),
+        ]));
+        shared.run_device(device, info(), None, None).unwrap();
+        let commands: Vec<_> = exchange(&mut owner, &mut owner_reader, &[])
+            .into_iter()
+            .filter_map(|m| match m {
+                ServerMessage::Command { id, press, .. } => Some((id, press)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            commands,
+            vec![("line".into(), Press::Short), ("box".into(), Press::Long)],
+            "the long command, although greyed"
+        );
     }
 
     #[test]

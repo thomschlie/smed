@@ -26,6 +26,11 @@ pub fn other_environment(env: &str) -> &'static str {
     if env == "demo" { "shapes" } else { "demo" }
 }
 
+/// The commands that cannot run in `env`: Redo in "Shapes", none in "Demo".
+pub fn unavailable(env: &str) -> &'static [&'static str] {
+    if env == "shapes" { &["redo"] } else { &[] }
+}
+
 /// Sends the demo page: icons, commands, the two environments, then `focus`.
 pub fn send(client: &mut Client) -> io::Result<()> {
     for (id, svg) in [
@@ -43,8 +48,10 @@ pub fn send(client: &mut Client) -> io::Result<()> {
         .decode(DISC_PNG)
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     client.set_icon_png("disc", &disc)?;
-    // "Demo": keys 1-10, and 11 switches to "Shapes" (12 stays empty to show an empty tile).
-    // "Shapes": a few of the same commands on other keys, and 11 switches back.
+    // "Demo": keys 1-10, and 11 switches to "Shapes" (12 stays empty to show an empty tile);
+    // a long press of 1 draws a rectangle, of 10 shows text (no icon: a dot).
+    // "Shapes": a few of the same commands on other keys, Redo greyed out, and 11 switches
+    // back.
     let commands = [
         ("line", "Line", Some("line")),
         ("circle", "Circle", Some("circle")),
@@ -69,10 +76,15 @@ pub fn send(client: &mut Client) -> io::Result<()> {
         })
         .collect();
     client.set_commands(&App::new("smectl demo").with_icon("cube"), &catalogue)?;
-    let demo = commands.iter().enumerate().fold(
-        Environment::new("demo", "Demo"),
-        |env, (index, (id, _, _))| env.with_key((index + 1).to_string(), *id),
-    );
+    let demo = commands
+        .iter()
+        .enumerate()
+        .fold(
+            Environment::new("demo", "Demo"),
+            |env, (index, (id, _, _))| env.with_key((index + 1).to_string(), *id),
+        )
+        .with_long_key("1", "rectangle")
+        .with_long_key("10", "text");
     let shapes = [
         ("1", "circle"),
         ("2", "rectangle"),
@@ -98,5 +110,11 @@ mod tests {
         assert_eq!(other_environment("demo"), "shapes");
         assert_eq!(other_environment("shapes"), "demo");
         assert_eq!(other_environment("unknown"), "demo");
+    }
+
+    #[test]
+    fn redo_is_greyed_out_in_shapes_only() {
+        assert_eq!(unavailable("shapes"), ["redo"]);
+        assert!(unavailable("demo").is_empty());
     }
 }

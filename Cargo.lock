@@ -356,7 +356,7 @@ checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "smectl"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "serde_json",
@@ -365,7 +365,7 @@ dependencies = [
 
 [[package]]
 name = "smed"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "ab_glyph",
  "base64",
@@ -380,7 +380,7 @@ dependencies = [
 
 [[package]]
 name = "smed-client"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "base64",
  "serde",

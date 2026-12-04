@@ -1,13 +1,13 @@
 //! Which page the LCD shows: what each client sent (application, commands, environments,
 //! icons), which client has the focus, and the LCD settings. Pure logic; the daemon draws.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use smed_client::{App, Command, Environment, Press, ServerMessage, TextSize, Theme, key_id};
 
 use crate::config::{LcdSettings, MAX_BRIGHTNESS};
-use crate::render::{Icon, Page, TILES, Tile};
+use crate::render::{Icon, LongPress, Page, TILES, Tile};
 
 /// What one client has sent.
 #[derive(Debug, Default)]
@@ -20,6 +20,8 @@ struct ClientPage {
     /// The environment `set_environment` chose; `None` (or one no longer sent) is the first.
     environment: Option<String>,
     icons: HashMap<String, Arc<Icon>>,
+    /// The commands that cannot run now (`set_unavailable`); ids not in the catalogue are kept.
+    unavailable: HashSet<String>,
 }
 
 impl ClientPage {
@@ -132,19 +134,25 @@ impl Lcd {
         }
     }
 
-    /// Replaces the environments. Unknown command ids and names that are no key are reported;
-    /// those keys stay empty. Key names without a tile (`"t"`, `"v1"` …) are kept quietly.
+    /// Replaces the environments. Unknown command ids and names that are no key, in `keys`
+    /// and `long_keys` alike, are reported; those keys stay empty. Key names without a tile
+    /// (`"t"`, `"v1"` …) are kept quietly.
     pub fn set_environments(&mut self, client: u64, environments: Vec<Environment>) -> Outcome {
         let Some(page) = self.clients.get_mut(&client) else {
             return Outcome::default();
         };
         let mut problems = Vec::new();
         for environment in &environments {
-            for (key, command) in &environment.keys {
-                if key_id(key).is_none() {
-                    problems.push(format!("{}: no key \"{key}\"", environment.id));
-                } else if !page.commands.iter().any(|c| &c.id == command) {
-                    problems.push(format!("{}: unknown command {command}", environment.id));
+            for (what, keys) in [("", &environment.keys), ("long ", &environment.long_keys)] {
+                for (key, command) in keys {
+                    if key_id(key).is_none() {
+                        problems.push(format!("{}: no {what}key \"{key}\"", environment.id));
+                    } else if !page.commands.iter().any(|c| &c.id == command) {
+                        problems.push(format!(
+                            "{}: unknown {what}command {command}",
+                            environment.id
+                        ));
+                    }
                 }
             }
         }
@@ -176,8 +184,23 @@ impl Lcd {
         }
     }
 
+    /// Replaces the commands that cannot run now. Ids not in the catalogue are kept without an
+    /// error: the list changes often, and a command that joins the catalogue later is shown
+    /// greyed at once.
+    pub fn set_unavailable(&mut self, client: u64, commands: Vec<String>) -> bool {
+        let Some(page) = self.clients.get_mut(&client) else {
+            return false;
+        };
+        let commands: HashSet<String> = commands.into_iter().collect();
+        let changed = commands != page.unavailable;
+        page.unavailable = commands;
+        changed && self.shown(client)
+    }
+
     /// The `command` for a press of `key` (a v1 key name): the owner, and the message, if
     /// the owner's environment runs a command on that key. Only the keys 1-12 run commands.
+    /// A long press runs the key's `long_keys` command if it has a known one, else its `keys`
+    /// command.
     pub fn command(&self, key: &str, press: Press) -> Option<(u64, ServerMessage)> {
         if !TILE_KEYS.contains(&key) {
             return None;
@@ -185,18 +208,21 @@ impl Lcd {
         let owner = self.owner?;
         let page = self.clients.get(&owner)?;
         let environment = page.environment()?;
-        let id = environment.keys.get(key)?;
-        page.commands.iter().any(|c| &c.id == id).then(|| {
-            (
-                owner,
-                ServerMessage::Command {
-                    id: id.clone(),
-                    env: environment.id.clone(),
-                    key: key.to_owned(),
-                    press,
-                },
-            )
-        })
+        let known = |id: &&String| page.commands.iter().any(|c| &c.id == *id);
+        let long = match press {
+            Press::Long => environment.long_keys.get(key).filter(known),
+            _ => None,
+        };
+        let id = long.or_else(|| environment.keys.get(key).filter(known))?;
+        Some((
+            owner,
+            ServerMessage::Command {
+                id: id.clone(),
+                env: environment.id.clone(),
+                key: key.to_owned(),
+                press,
+            },
+        ))
     }
 
     /// True when the owner changed.
@@ -242,17 +268,23 @@ impl Lcd {
         let icon = |id: &Option<String>| id.as_ref().and_then(|id| client.icons.get(id)).cloned();
         let environment = client.environment();
         let mut tiles: [Option<Tile>; TILES] = Default::default();
+        let mut long: [Option<LongPress>; TILES] = Default::default();
         if let Some(environment) = environment {
-            for (index, tile) in tiles.iter_mut().enumerate() {
-                let key = (index + 1).to_string();
-                *tile = environment
-                    .keys
-                    .get(&key)
+            let command = |keys: &BTreeMap<String, String>, key: &str| {
+                keys.get(key)
                     .and_then(|command| client.commands.iter().find(|c| &c.id == command))
-                    .map(|command| Tile {
-                        label: command.label.clone(),
-                        icon: icon(&command.icon),
-                    });
+            };
+            for (index, (tile, long)) in tiles.iter_mut().zip(&mut long).enumerate() {
+                let key = (index + 1).to_string();
+                *tile = command(&environment.keys, &key).map(|command| Tile {
+                    label: command.label.clone(),
+                    icon: icon(&command.icon),
+                    unavailable: client.unavailable.contains(&command.id),
+                });
+                *long = command(&environment.long_keys, &key).map(|command| LongPress {
+                    icon: icon(&command.icon),
+                    unavailable: client.unavailable.contains(&command.id),
+                });
             }
         }
         Page {
@@ -263,6 +295,7 @@ impl Lcd {
             environment: environment.map(|environment| environment.name.clone()),
             app_icon: client.app.as_ref().and_then(|app| icon(&app.icon)),
             tiles,
+            long,
         }
     }
 }
@@ -541,5 +574,194 @@ mod tests {
             ],
         );
         assert_eq!(outcome.error.as_deref(), Some("e: no key \"13\""));
+    }
+
+    /// Key 1: Line, long Rectangle; key 2: only a long Circle; key 3: Box without a long one;
+    /// key 4: long "gone" (not in the catalogue) on top of Line.
+    fn long_presses(lcd: &mut Lcd) -> Outcome {
+        lcd.connect(1, "a");
+        lcd.set_icon(1, "rect".into(), Icon::from_svg(SVG).unwrap());
+        lcd.set_commands(
+            1,
+            App::default(),
+            vec![
+                command("line", "Line", None),
+                command("rectangle", "Rectangle", Some("rect")),
+                command("circle", "Circle", None),
+                command("box", "Box", None),
+            ],
+        );
+        let outcome = lcd.set_environments(
+            1,
+            vec![
+                Environment::new("sketch", "Sketch")
+                    .with_key("1", "line")
+                    .with_long_key("1", "rectangle")
+                    .with_long_key("2", "circle")
+                    .with_key("3", "box")
+                    .with_key("4", "line")
+                    .with_long_key("4", "gone")
+                    .with_long_key("13", "line")
+                    .with_long_key("v1", "line"),
+            ],
+        );
+        lcd.focus(1, true);
+        outcome
+    }
+
+    fn command_id(lcd: &Lcd, key: &str, press: Press) -> Option<String> {
+        match lcd.command(key, press)? {
+            (
+                1,
+                ServerMessage::Command {
+                    id,
+                    key: sent,
+                    press: sent_press,
+                    ..
+                },
+            ) => {
+                assert_eq!((sent.as_str(), sent_press), (key, press));
+                Some(id)
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_long_press_runs_the_long_command_and_falls_back_to_the_short_one() {
+        let mut lcd = Lcd::default();
+        long_presses(&mut lcd);
+        let run = |key, press| command_id(&lcd, key, press);
+        assert_eq!(run("1", Press::Short).as_deref(), Some("line"));
+        assert_eq!(run("1", Press::Long).as_deref(), Some("rectangle"));
+        assert_eq!(run("2", Press::Short), None, "only a long command");
+        assert_eq!(run("2", Press::Long).as_deref(), Some("circle"));
+        assert_eq!(
+            run("3", Press::Long).as_deref(),
+            Some("box"),
+            "no long command: the key's own"
+        );
+        assert_eq!(
+            run("4", Press::Long).as_deref(),
+            Some("line"),
+            "an unknown long command: the key's own"
+        );
+    }
+
+    #[test]
+    fn long_commands_are_checked_like_keys() {
+        let mut lcd = Lcd::default();
+        let outcome = long_presses(&mut lcd);
+        assert_eq!(
+            outcome.error.as_deref(),
+            Some("sketch: no long key \"13\"; sketch: unknown long command gone"),
+            "key names without a tile (v1) are kept quietly"
+        );
+    }
+
+    #[test]
+    fn the_page_shows_each_key_s_long_command() {
+        let mut lcd = Lcd::default();
+        long_presses(&mut lcd);
+        let page = lcd.page();
+        assert_eq!(
+            labels(&page)[..5],
+            [Some("Line"), None, Some("Box"), Some("Line"), None]
+        );
+        let long: Vec<_> = page
+            .long
+            .iter()
+            .map(|long| long.as_ref().map(|l| l.icon.is_some()))
+            .collect();
+        assert_eq!(
+            long[..5],
+            [Some(true), Some(false), None, None, None],
+            "Rectangle with its icon, Circle without, none for Box and the unknown one"
+        );
+        assert!(long[5..].iter().all(Option::is_none));
+    }
+
+    fn greyed(page: &Page) -> (Vec<bool>, Vec<bool>) {
+        (
+            page.tiles
+                .iter()
+                .map(|t| t.as_ref().is_some_and(|t| t.unavailable))
+                .collect(),
+            page.long
+                .iter()
+                .map(|l| l.as_ref().is_some_and(|l| l.unavailable))
+                .collect(),
+        )
+    }
+
+    #[test]
+    fn unavailable_commands_are_greyed_until_the_next_list() {
+        let mut lcd = Lcd::default();
+        long_presses(&mut lcd);
+        assert!(
+            lcd.set_unavailable(1, vec!["line".into(), "circle".into()]),
+            "shown: redraw"
+        );
+        let (tiles, long) = greyed(&lcd.page());
+        assert_eq!(
+            tiles[..4],
+            [true, false, false, true],
+            "keys 1 and 4 run Line"
+        );
+        assert_eq!(long[..2], [false, true], "key 2's long Circle");
+        assert!(
+            command_id(&lcd, "1", Press::Short).is_some(),
+            "greyed only: the command is still sent"
+        );
+        assert!(
+            !lcd.set_unavailable(1, vec!["circle".into(), "line".into()]),
+            "the same list: no redraw"
+        );
+        assert!(lcd.set_unavailable(1, vec!["rectangle".into()]), "replaced");
+        let (tiles, long) = greyed(&lcd.page());
+        assert_eq!(tiles[..4], [false; 4]);
+        assert_eq!(long[..2], [true, false], "key 1's long Rectangle");
+        assert!(lcd.set_unavailable(1, vec![]));
+        let (tiles, long) = greyed(&lcd.page());
+        assert!(
+            !tiles.contains(&true) && !long.contains(&true),
+            "empty: all run"
+        );
+    }
+
+    #[test]
+    fn an_unknown_unavailable_command_is_kept_for_a_later_catalogue() {
+        let mut lcd = Lcd::default();
+        long_presses(&mut lcd);
+        assert!(
+            lcd.set_unavailable(1, vec!["later".into()]),
+            "kept, no error to report"
+        );
+        lcd.set_commands(1, App::default(), vec![command("later", "Later", None)]);
+        lcd.set_environments(1, vec![Environment::new("e", "E").with_key("1", "later")]);
+        assert!(
+            greyed(&lcd.page()).0[0],
+            "greyed as soon as it is in the catalogue"
+        );
+    }
+
+    #[test]
+    fn the_unavailable_list_is_per_client_and_forgotten_at_disconnect() {
+        let mut lcd = Lcd::default();
+        long_presses(&mut lcd);
+        lcd.connect(2, "b");
+        assert!(
+            !lcd.set_unavailable(2, vec!["line".into()]),
+            "not shown: no redraw"
+        );
+        assert!(!greyed(&lcd.page()).0[0], "client 2's list");
+        assert!(
+            !lcd.set_unavailable(3, vec!["line".into()]),
+            "no such client"
+        );
+        lcd.set_unavailable(1, vec!["line".into()]);
+        lcd.disconnect(1);
+        long_presses(&mut lcd);
+        assert!(!greyed(&lcd.page()).0[0], "a new connection starts empty");
     }
 }

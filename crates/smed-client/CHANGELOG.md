@@ -3,7 +3,19 @@
 All notable changes to `smed-client`. The crate follows [Semantic Versioning](https://semver.org/);
 as long as the major version is 0, a new minor version (0.x) may break code.
 
-## Unreleased
+## Unreleased (0.2.1)
+
+### Added
+
+- `Environment::long_keys` and `Environment::with_long_key`: the command a long press of a key
+  runs instead of its `keys` command; smed shows it small on the key's tile.
+- `ClientMessage::SetUnavailable` and `Client::set_unavailable`: the commands that cannot run
+  now; smed draws their tiles greyed out.
+
+Both are additions to API 2: `API_VERSION` stays 2, and a client that sends neither sees no
+change.
+
+### Changed
 
 - The crate forbids unsafe code (`#![forbid(unsafe_code)]`); it never had any.
 

@@ -8,7 +8,8 @@ use std::sync::Arc;
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 use base64::Engine;
 use resvg::tiny_skia::{
-    self, FilterQuality, Paint, Pixmap, PixmapPaint, PremultipliedColorU8, Rect, Transform,
+    self, FillRule, FilterQuality, Paint, PathBuilder, Pixmap, PixmapPaint, PremultipliedColorU8,
+    Rect, Transform,
 };
 use resvg::usvg;
 use smed_client::{TextSize, Theme};
@@ -33,6 +34,13 @@ const BLOCK_GAP: f32 = 12.0;
 const ELLIPSIS: &str = "…";
 /// A label takes at most two lines, then ends in "…".
 const LABEL_LINES: usize = 2;
+/// A long-press command: its icon this size in the tile's top-right corner, this far from
+/// the edges; without an icon a dot of this radius.
+const LONG_ICON: f32 = 16.0;
+const LONG_MARGIN: f32 = 3.0;
+const LONG_DOT: f32 = 3.0;
+/// A command that cannot run now is drawn at this opacity.
+const UNAVAILABLE: f32 = 0.4;
 
 /// An icon a client sent (`set_icon`), checked when it arrived.
 #[derive(Debug)]
@@ -83,6 +91,16 @@ fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 pub struct Tile {
     pub label: String,
     pub icon: Option<Arc<Icon>>,
+    /// The command cannot run now: drawn greyed out.
+    pub unavailable: bool,
+}
+
+/// A key's long-press command, shown small on its tile.
+#[derive(Clone, Debug)]
+pub struct LongPress {
+    pub icon: Option<Arc<Icon>>,
+    /// The command cannot run now: drawn greyed out.
+    pub unavailable: bool,
 }
 
 /// What the LCD shows.
@@ -93,6 +111,8 @@ pub struct Page {
     pub app_icon: Option<Arc<Icon>>,
     /// Keys 1–12; `None` is an unassigned key.
     pub tiles: [Option<Tile>; TILES],
+    /// The long-press commands of keys 1–12.
+    pub long: [Option<LongPress>; TILES],
 }
 
 impl Page {
@@ -103,6 +123,7 @@ impl Page {
             environment: None,
             app_icon: None,
             tiles: Default::default(),
+            long: Default::default(),
         }
     }
 }
@@ -240,7 +261,7 @@ pub fn render(page: &Page, settings: &LcdSettings) -> Pixmap {
         );
     }
 
-    for (index, tile) in page.tiles.iter().enumerate() {
+    for (index, (tile, long)) in page.tiles.iter().zip(&page.long).enumerate() {
         let rect = tile_rect(index);
         match tile {
             Some(tile) => draw_tile(&mut canvas, &regular, &sizes, &colors, rect, tile),
@@ -260,8 +281,38 @@ pub fn render(page: &Page, settings: &LcdSettings) -> Pixmap {
                 );
             }
         }
+        if let Some(long) = long {
+            draw_long(&mut canvas, &colors, rect, long);
+        }
     }
     canvas
+}
+
+/// The long-press mark in the top-right corner of the tile at `rect`: the command's icon, or
+/// a dot without one.
+fn draw_long(canvas: &mut Pixmap, colors: &Palette, rect: (f32, f32, f32, f32), long: &LongPress) {
+    let (x, y, w, _) = rect;
+    let (left, top) = (x + w - LONG_MARGIN - LONG_ICON, y + LONG_MARGIN);
+    let opacity = if long.unavailable { UNAVAILABLE } else { 1.0 };
+    match &long.icon {
+        Some(icon) => draw_icon_faded(canvas, icon, (left, top, LONG_ICON), colors.text, opacity),
+        None => {
+            let center = LONG_ICON / 2.0;
+            let Some(dot) = PathBuilder::from_circle(left + center, top + center, LONG_DOT) else {
+                return;
+            };
+            let mut paint = Paint::default();
+            let [r, g, b] = colors.text;
+            paint.set_color(tiny_skia::Color::from_rgba8(
+                r,
+                g,
+                b,
+                (opacity * 255.0).round() as u8,
+            ));
+            paint.anti_alias = true;
+            canvas.fill_path(&dot, &paint, FillRule::Winding, Transform::identity(), None);
+        }
+    }
 }
 
 fn draw_tile(
@@ -274,6 +325,11 @@ fn draw_tile(
 ) {
     let (x, y, w, h) = rect;
     fill(canvas, rect, colors.tile);
+    let (opacity, text) = if tile.unavailable {
+        (UNAVAILABLE, blend(colors.tile, colors.text, UNAVAILABLE))
+    } else {
+        (1.0, colors.text)
+    };
     let lines = label_lines(font, sizes, &tile.label, w);
     let icon_height = if tile.icon.is_some() {
         sizes.icon + 2.0
@@ -283,11 +339,12 @@ fn draw_tile(
     let block = icon_height + lines.len() as f32 * sizes.line;
     let mut top = y + ((h - block) / 2.0).max(1.0);
     if let Some(icon) = &tile.icon {
-        draw_icon(
+        draw_icon_faded(
             canvas,
             icon,
             (x + (w - sizes.icon) / 2.0, top, sizes.icon),
             colors.text,
+            opacity,
         );
         top += icon_height;
     }
@@ -301,7 +358,7 @@ fn draw_tile(
             sizes.label,
             (x + (w - width) / 2.0, baseline),
             &line,
-            colors.text,
+            text,
         );
         top += sizes.line;
     }
@@ -310,6 +367,42 @@ fn draw_tile(
 /// A tile's label as drawn: at most [`LABEL_LINES`] lines inside a tile `width` wide.
 fn label_lines(font: &FontRef, sizes: &Metrics, label: &str, width: f32) -> Vec<String> {
     wrap(font, sizes.label, label, width - 6.0, LABEL_LINES)
+}
+
+/// `over` at `opacity` on `under`.
+fn blend(under: [u8; 3], over: [u8; 3], opacity: f32) -> [u8; 3] {
+    let mix = |under: u8, over: u8| {
+        (f32::from(under) * (1.0 - opacity) + f32::from(over) * opacity).round() as u8
+    };
+    [
+        mix(under[0], over[0]),
+        mix(under[1], over[1]),
+        mix(under[2], over[2]),
+    ]
+}
+
+/// [`draw_icon`] at `opacity`: below 1 the icon is drawn on its own layer first, so icons
+/// with their own colours fade as a whole.
+fn draw_icon_faded(
+    canvas: &mut Pixmap,
+    icon: &Icon,
+    square: (f32, f32, f32),
+    rgb: [u8; 3],
+    opacity: f32,
+) {
+    if opacity >= 1.0 {
+        draw_icon(canvas, icon, square, rgb);
+        return;
+    }
+    let Some(mut layer) = Pixmap::new(canvas.width(), canvas.height()) else {
+        return;
+    };
+    draw_icon(&mut layer, icon, square, rgb);
+    let paint = PixmapPaint {
+        opacity,
+        ..PixmapPaint::default()
+    };
+    canvas.draw_pixmap(0, 0, layer.as_ref(), &paint, Transform::identity(), None);
 }
 
 fn color(rgb: [u8; 3]) -> tiny_skia::Color {
@@ -611,6 +704,7 @@ mod tests {
         page.tiles[0] = Some(Tile {
             label: "Rectangle".into(),
             icon: None,
+            unavailable: false,
         });
         let draw = |text_size| {
             render(
@@ -723,6 +817,7 @@ mod tests {
         page.tiles[0] = Some(Tile {
             label: "Line".into(),
             icon: Some(Arc::new(Icon::from_svg(SQUARE).unwrap())),
+            unavailable: false,
         });
         let canvas = render(&page, &settings);
         assert_eq!((canvas.width(), canvas.height()), (640, 150));
@@ -748,6 +843,140 @@ mod tests {
             },
         );
         assert_eq!(pixel(&light, 630.0, 2.0), palette(Theme::Light).header);
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+        a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2)
+    }
+
+    #[test]
+    fn long_commands_sit_in_the_corner_and_unavailable_ones_are_faded() {
+        let settings = LcdSettings {
+            theme: Theme::Dark,
+            ..LcdSettings::default()
+        };
+        let colors = palette(Theme::Dark);
+        let square = Arc::new(Icon::from_svg(SQUARE).unwrap());
+        let tile = |unavailable| {
+            Some(Tile {
+                label: "Line".into(),
+                icon: Some(square.clone()),
+                unavailable,
+            })
+        };
+        let long = |icon: bool, unavailable| {
+            Some(LongPress {
+                icon: icon.then(|| square.clone()),
+                unavailable,
+            })
+        };
+        let mut page = Page::placeholder();
+        page.tiles[0] = tile(true);
+        page.tiles[1] = tile(false);
+        page.long[1] = long(true, false);
+        page.tiles[2] = tile(false);
+        page.long[2] = long(false, false);
+        page.tiles[3] = tile(false);
+        page.long[3] = long(true, true);
+        page.long[4] = long(false, true);
+        let canvas = render(&page, &settings);
+        let faded = blend(colors.tile, colors.text, UNAVAILABLE);
+
+        let sizes = metrics(TextSize::Small);
+        let icon_center = |index| {
+            let (x, y, w, h) = tile_rect(index);
+            let block = sizes.icon + 2.0 + sizes.line;
+            (x + w / 2.0, y + (h - block) / 2.0 + sizes.icon / 2.0)
+        };
+        let corner = |index| {
+            let (x, y, w, _) = tile_rect(index);
+            (
+                x + w - LONG_MARGIN - LONG_ICON / 2.0,
+                y + LONG_MARGIN + LONG_ICON / 2.0,
+            )
+        };
+        let at = |(x, y): (f32, f32)| pixel(&canvas, x, y);
+
+        assert!(
+            near(at(icon_center(0)), faded),
+            "greyed icon: {:?}",
+            at(icon_center(0))
+        );
+        assert_eq!(at(icon_center(1)), colors.text, "an available icon in full");
+        assert_eq!(at(corner(0)), colors.tile, "no long command, no mark");
+        assert_eq!(at(corner(1)), colors.text, "the long command's icon");
+        assert_eq!(at(corner(2)), colors.text, "a dot without an icon");
+        let (x, y) = corner(2);
+        assert_eq!(
+            pixel(&canvas, x + LONG_DOT + 1.0, y),
+            colors.tile,
+            "only a dot"
+        );
+        assert!(
+            near(at(corner(3)), faded),
+            "a greyed long icon: {:?}",
+            at(corner(3))
+        );
+        assert_eq!(
+            at(icon_center(3)),
+            colors.text,
+            "the short command stays in full"
+        );
+        assert!(
+            near(
+                at(corner(4)),
+                blend(colors.empty_tile, colors.text, UNAVAILABLE)
+            ),
+            "a long command alone, on an empty tile: {:?}",
+            at(corner(4))
+        );
+        let (x, y, _, _) = tile_rect(4);
+        assert_eq!(pixel(&canvas, x + 1.0, y + 1.0), colors.empty_tile);
+    }
+
+    #[test]
+    fn a_greyed_label_is_drawn_in_the_faded_colour() {
+        let settings = LcdSettings {
+            theme: Theme::Light,
+            ..LcdSettings::default()
+        };
+        let colors = palette(Theme::Light);
+        let mut page = Page::placeholder();
+        for (index, unavailable) in [(0, false), (1, true)] {
+            page.tiles[index] = Some(Tile {
+                label: "MMMM".into(),
+                icon: None,
+                unavailable,
+            });
+        }
+        let canvas = render(&page, &settings);
+        let darkest = |index| {
+            let (x, y, w, h) = tile_rect(index);
+            let mut darkest = colors.tile;
+            for py in y as u32..(y + h) as u32 {
+                for px in x as u32..(x + w) as u32 {
+                    let p = pixel(&canvas, px as f32, py as f32);
+                    if p.iter().map(|&c| u32::from(c)).sum::<u32>()
+                        < darkest.iter().map(|&c| u32::from(c)).sum::<u32>()
+                    {
+                        darkest = p;
+                    }
+                }
+            }
+            darkest
+        };
+        let lightness = |rgb: [u8; 3]| rgb.iter().map(|&c| u32::from(c)).sum::<u32>();
+        let faded = lightness(blend(colors.tile, colors.text, UNAVAILABLE));
+        assert!(
+            lightness(darkest(0)) < faded,
+            "an available label goes darker"
+        );
+        assert!(
+            lightness(darkest(1)) >= faded,
+            "a greyed label never darker than the faded colour: {:?}",
+            darkest(1)
+        );
+        assert!(lightness(darkest(1)) < lightness(colors.tile), "but drawn");
     }
 
     /// A canvas of `w`×`h` in white.
@@ -876,6 +1105,7 @@ mod tests {
             page.tiles[index] = Some(Tile {
                 label: (*label).into(),
                 icon: (index % 3 != 2).then(|| icon.clone()),
+                unavailable: false,
             });
         }
         // An orange disc as PNG, and fixed-colour SVG (blue, orange): colours must survive.
@@ -883,6 +1113,7 @@ mod tests {
         page.tiles[10] = Some(Tile {
             label: "PNG".into(),
             icon: Some(Arc::new(Icon::from_png_base64(disc).unwrap())),
+            unavailable: false,
         });
         page.tiles[11] = Some(Tile {
             label: "Colours".into(),
@@ -890,6 +1121,7 @@ mod tests {
                 Icon::from_svg(r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><rect width="2" height="4" fill="#5aa0e6"/><rect x="2" width="2" height="4" fill="#e6a03c"/></svg>"##)
                     .unwrap(),
             )),
+            unavailable: false,
         });
         for (name, theme, size) in [
             ("dark-small", Theme::Dark, TextSize::Small),

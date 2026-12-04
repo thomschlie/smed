@@ -284,7 +284,8 @@ fn switch(message: &Value) -> Reply {
         Some("focus") => Reply::Lines(vec![
             r#"{"type":"command","id":"switch","env":"demo","key":"11","press":"short"}"#.into(),
         ]),
-        Some("set_environment") => Reply::Close,
+        // The last message of a switch.
+        Some("set_unavailable") => Reply::Close,
         _ => Reply::Lines(Vec::new()),
     }
 }
@@ -304,7 +305,8 @@ fn demo_page_sends_the_page_and_key_11_switches_the_environment() {
             "set_commands",
             "set_environments",
             "focus",
-            "set_environment"
+            "set_environment",
+            "set_unavailable"
         ]
     );
     let n = icons.len();
@@ -316,6 +318,11 @@ fn demo_page_sends_the_page_and_key_11_switches_the_environment() {
     assert_eq!(
         received[n + 3],
         json!({"type": "set_environment", "id": "shapes"})
+    );
+    assert_eq!(
+        received[n + 4],
+        json!({"type": "set_unavailable", "commands": ["redo"]}),
+        "Redo greyed out in Shapes"
     );
     let printed: Vec<Value> = stdout(&output)
         .lines()
