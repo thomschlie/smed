@@ -963,6 +963,10 @@ mod tests {
     /// A client on one end of a socket pair, and the other end as smed.
     fn client_pair() -> (Client, std::io::BufReader<UnixStream>) {
         let (ours, theirs) = UnixStream::pair().unwrap();
+        // A method that sends nothing fails `sent` instead of hanging it.
+        theirs
+            .set_read_timeout(Some(std::time::Duration::from_secs(5)))
+            .unwrap();
         let client = Client {
             lines: Lines::new(),
             writer: ours,
@@ -1011,6 +1015,20 @@ mod tests {
         assert_eq!(
             sent(&mut smed),
             r#"{"type":"set_environments","environments":[{"id":"sketch","name":"Sketch","keys":{"1":"sketch.line","9":"edit.undo"}}]}"#
+        );
+        client
+            .set_environments(&[Environment::new("sketch", "Sketch")
+                .with_key("1", "sketch.line")
+                .with_long_key("1", "sketch.rectangle")])
+            .unwrap();
+        assert_eq!(
+            sent(&mut smed),
+            r#"{"type":"set_environments","environments":[{"id":"sketch","name":"Sketch","keys":{"1":"sketch.line"},"long_keys":{"1":"sketch.rectangle"}}]}"#
+        );
+        client.set_unavailable(&["edit.undo"]).unwrap();
+        assert_eq!(
+            sent(&mut smed),
+            r#"{"type":"set_unavailable","commands":["edit.undo"]}"#
         );
         client.set_environment("part").unwrap();
         assert_eq!(sent(&mut smed), r#"{"type":"set_environment","id":"part"}"#);

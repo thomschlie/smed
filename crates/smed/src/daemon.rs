@@ -826,6 +826,8 @@ mod tests {
                 r#"{"type":"set_lcd","theme":"blue"}"#,
                 r#"{"type":"set_environment"}"#,
                 r#"{"type":"set_unavailable","commands":["line"]}"#,
+                // Malformed: only the type tells an API 1 client to ignore it.
+                r#"{"type":"set_unavailable","commands":"line"}"#,
                 r#"{"type":"get_screen"}"#,
                 &format!(
                     r#"{{"type":"set_icon","id":"big","png":"{}"}}"#,
