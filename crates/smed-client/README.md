@@ -5,7 +5,7 @@ Client for [smed](https://github.com/thomschlie/smed), a Linux driver daemon for
 
 smed owns the device and reports it to any number of clients over a Unix socket at
 `$XDG_RUNTIME_DIR/smed/api.sock`, in JSON lines. It reports the six raw axes, every key by its
-3Dconnexion button ID with short or long press, and the rotation lock, which clients can also
+3Dconnexion button ID (most with short or long press), and the rotation lock, which clients can also
 set, and draws the LCD for the application that has the focus. This crate holds the message
 types both sides use, the table of key names and a small blocking client. The protocol is
 specified in

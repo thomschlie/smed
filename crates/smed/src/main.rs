@@ -75,7 +75,7 @@ fn run() -> Result<(), String> {
         );
     }
 
-    let shared = Shared::with_settings(config.lcd);
+    let shared = Shared::with_settings(config.lcd, config.keys);
     if config.spnav.enabled {
         serve_spnav(&shared);
     } else {

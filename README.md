@@ -5,11 +5,11 @@ what 3DxWare 10 does on Windows: every key, long presses, the rotation lock with
 the LCD with labels and icons from the application in use.
 
 > **Status: early (0.2, in development).** smed reads the device and reports all of it to
-> clients over its own API: the six axes, all 31 keys by their 3Dconnexion IDs with short and
-> long press, and the rotation lock with its LED. It draws the LCD from the labels and icons
-> the focused client sends and calls it back with the command of a key (API 2). It also serves
-> the spacenavd/libspnav socket, so Blender and FreeCAD work unchanged. Not yet: keyboard keys
-> as real key presses, window-focus detection, axis settings for libspnav clients.
+> clients over its own API: the six axes, all 31 keys by their 3Dconnexion IDs, 20 of them with
+> short and long press, and the rotation lock with its LED. It draws the LCD from the labels and
+> icons the focused client sends and calls it back with the command of a key (API 2). It also
+> serves the spacenavd/libspnav socket, so Blender and FreeCAD work unchanged. Not yet: keyboard
+> keys as real key presses, window-focus detection, axis settings for libspnav clients.
 
 Not affiliated with or endorsed by 3Dconnexion. "3Dconnexion" and "SpaceMouse" are trademarks
 of their owner and are used here only to name the hardware.
@@ -27,7 +27,8 @@ Long presses (HID report `0x1d`), the rotation-lock LED and the LCD are not hand
 - Reports to any number of clients over a Unix socket at `$XDG_RUNTIME_DIR/smed/api.sock`, in
   JSON lines ([docs/api.md](docs/api.md)):
   - motion: the raw axes;
-  - every key by its 3Dconnexion ID, with whether the press was short or long;
+  - every key by its 3Dconnexion ID; 1–12, T, R, F, Roll, ISO and V1–V3 with whether the press
+    was short or long;
   - the rotation lock. smed keeps the lock: the Lock key toggles it, the LED follows, and
     rotation is zeroed while it is on. Clients can switch it too.
 - Draws the LCD (API 2): the client whose window has the focus sends its application name,
@@ -88,6 +89,9 @@ Settings that last go in `~/.config/smed/config.toml` (read at start, never writ
 brightness = 100      # 0-100
 text_size = "small"   # or "large"
 theme = "light"       # or "dark"
+
+[keys]
+long_press_ms = 500   # 200-2000: hold a key this long for a long press
 
 [spnav]
 enabled = true        # false: no spacenavd/libspnav socket (then remove smed.conf too)

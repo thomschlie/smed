@@ -5,6 +5,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use smed_client::DeviceInfo;
 
@@ -15,8 +16,9 @@ pub const PID: u16 = 0xc633;
 /// One HID device: input reports in, output and feature reports out. Reports start with their
 /// report ID.
 pub trait HidDevice: Send + Sync {
-    /// Blocks for the next input report; `Ok(0)` when the device is gone.
-    fn read_report(&self, buf: &mut [u8]) -> io::Result<usize>;
+    /// Blocks for the next input report, at most for `timeout` if there is one: its length, or
+    /// `None` when the time passed without a report. A length of 0: the device is gone.
+    fn read_report(&self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>>;
     fn write_output(&self, report: &[u8]) -> io::Result<()>;
     fn set_feature(&self, report: &[u8]) -> io::Result<()>;
 }
@@ -39,9 +41,36 @@ fn hidiocsfeature(len: usize) -> u64 {
     (IOC_READ_WRITE << 30) | ((len as u64 & 0x3fff) << 16) | ((b'H' as u64) << 8) | 0x06
 }
 
+/// `timeout` for poll(2): whole milliseconds, rounded up so that the time has passed after it.
+fn poll_timeout(timeout: Duration) -> libc::c_int {
+    libc::c_int::try_from(timeout.as_micros().div_ceil(1000)).unwrap_or(libc::c_int::MAX)
+}
+
+impl Hidraw {
+    /// Whether a read returns at once (a report, an error or the end), waiting for `timeout`.
+    fn is_ready_within(&self, timeout: Duration) -> io::Result<bool> {
+        let mut fd = libc::pollfd {
+            fd: self.file.as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: `fd` is one valid pollfd that lives across the call.
+        let ready = unsafe { libc::poll(&mut fd, 1, poll_timeout(timeout)) };
+        if ready < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(ready > 0)
+    }
+}
+
 impl HidDevice for Hidraw {
-    fn read_report(&self, buf: &mut [u8]) -> io::Result<usize> {
-        (&self.file).read(buf)
+    fn read_report(&self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
+        if let Some(timeout) = timeout
+            && !self.is_ready_within(timeout)?
+        {
+            return Ok(None);
+        }
+        (&self.file).read(buf).map(Some)
     }
 
     fn write_output(&self, report: &[u8]) -> io::Result<()> {
@@ -139,6 +168,7 @@ fn format_bcd(bcd: &str) -> Option<String> {
 }
 
 /// A device for tests: hands out scripted reports, then reports end of file; records writes.
+/// An empty report stands for silence: nothing comes until the caller's timeout has passed.
 #[derive(Default)]
 pub struct Fake {
     pub reports: std::sync::Mutex<std::collections::VecDeque<Vec<u8>>>,
@@ -166,12 +196,18 @@ impl Fake {
 }
 
 impl HidDevice for Fake {
-    fn read_report(&self, buf: &mut [u8]) -> io::Result<usize> {
+    fn read_report(&self, buf: &mut [u8], timeout: Option<Duration>) -> io::Result<Option<usize>> {
         let next = self.reports.lock().ok().and_then(|mut r| r.pop_front());
-        let Some(report) = next else { return Ok(0) };
+        let Some(report) = next else {
+            return Ok(Some(0));
+        };
+        if report.is_empty() {
+            std::thread::sleep(timeout.unwrap_or_default());
+            return Ok(None);
+        }
         let len = report.len().min(buf.len());
         buf[..len].copy_from_slice(&report[..len]);
-        Ok(len)
+        Ok(Some(len))
     }
 
     fn write_output(&self, report: &[u8]) -> io::Result<()> {
@@ -198,6 +234,35 @@ mod tests {
         // _IOC(_IOC_WRITE|_IOC_READ, 'H', 0x06, 2) as the C macro computes it on x86/arm
         assert_eq!(hidiocsfeature(2), 0xc002_4806);
         assert_eq!(hidiocsfeature(5), 0xc005_4806);
+    }
+
+    #[test]
+    fn a_read_ends_with_a_report_the_timeout_or_the_end() {
+        let (mut other_end, ours) = std::os::unix::net::UnixStream::pair().unwrap();
+        let hidraw = Hidraw {
+            file: File::from(std::os::fd::OwnedFd::from(ours)),
+        };
+        let mut buf = [0_u8; 8];
+        let timeout = Duration::from_millis(30);
+        let start = std::time::Instant::now();
+        assert_eq!(hidraw.read_report(&mut buf, Some(timeout)).unwrap(), None);
+        assert!(start.elapsed() >= timeout);
+        for timeout in [None, Some(Duration::ZERO), Some(Duration::from_secs(60))] {
+            other_end.write_all(&[0x1c, 25]).unwrap();
+            assert_eq!(hidraw.read_report(&mut buf, timeout).unwrap(), Some(2));
+            assert_eq!(buf[..2], [0x1c, 25]);
+        }
+        drop(other_end);
+        let timeout = Some(Duration::from_secs(60));
+        assert_eq!(hidraw.read_report(&mut buf, timeout).unwrap(), Some(0));
+    }
+
+    #[test]
+    fn the_poll_timeout_is_rounded_up() {
+        assert_eq!(poll_timeout(Duration::ZERO), 0);
+        assert_eq!(poll_timeout(Duration::from_micros(1)), 1);
+        assert_eq!(poll_timeout(Duration::from_millis(500)), 500);
+        assert_eq!(poll_timeout(Duration::MAX), libc::c_int::MAX);
     }
 
     #[test]

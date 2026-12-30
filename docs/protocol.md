@@ -132,9 +132,12 @@ The host chooses per key who decides, with the mask in feature report 0x14 [init
 
 A new 0x14 replaces the mask; unplugging clears it. Feature report `13 1a` changes nothing here.
 
+**smed sends an empty mask** (`14 00 00 00 00`) and times long presses itself, for the 20 keys of
+3DxWare's mask, because the device's own detection goes wrong with a second key (below).
+
 The bits count the 31 keys in this order, which is not 0x03's:
 
-| Bits | Keys | In 3DxWare's (and smed's) `fc ff 07 1c` |
+| Bits | Keys | In 3DxWare's `fc ff 07 1c` |
 | --- | --- | --- |
 | 0, 1 | Menu, Fit | clear |
 | 2–6 | T, R, F, Roll, ISO | set |
@@ -159,9 +162,14 @@ For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
 - **With a second key** pressed before the threshold (1 + 7, T + R, 1 + Shift) [two-keys-test]:
   the device sends 0x1c with both keys at once, then 0x1c with the held key alone, and when the
   threshold passes 0x1d with the held key, then 0x1c zeroed; 0x1d zeroed at release. So the
-  device reports one press as short and as long; smed keeps it short. A second key after the
+  device reports one press as short and as long. A second key after the
   threshold, or a selected key pressed while Shift is held, changes nothing: that key comes as
   short or long as if alone.
+- **A release can get lost** [release-test]: Shift held, 1 held past the threshold, both released at
+  the same moment. 0x1d is zeroed, but the 0x1c without Shift does not come, so Shift seems held
+  until the next key press (6 of 7; with 60 ms or more between the releases it comes). The host
+  cannot ask: the device refuses GET_REPORT for 0x1c, 0x1d and 0x03. Sending 0x14 again does not
+  bring the report. With an empty mask it is not lost (3 of 3).
 - 0x1d does **not** carry the "opposite" ID. 3DxWare (and Blender on Windows, via `Base.xml`)
   map it: T → BOTTOM 7, R → LEFT 4, F → BACK 8, Roll → ROLL_CCW 10, ISO → ISO2 12,
   V1–V3 → SAVE_V1–V3 139–141. smed does this mapping on its spnav socket
@@ -217,4 +225,7 @@ For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
 - [two-keys-test] hidraw test on Linux, 2026-12-30, mask `fc ff 07 1c`: a key held and a second
   one tapped before or after the threshold (1 + 7, T + R, 1 + Shift), and Shift held with 1 tapped
   or held.
+- [release-test] hidraw test on Linux, 2026-12-30: Shift and a long-pressed 1 released together or
+  60 ms or more apart with mask `fc ff 07 1c`, then together with an empty mask; GET_REPORT for
+  0x1c, 0x1d and 0x03 with no key down.
 - [trial] our test of stock spacenavd 1.4 with Blender 5.3 on Fedora 44, 2026-11-12.

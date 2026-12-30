@@ -121,7 +121,7 @@ impl DeviceInfo {
     }
 }
 
-/// Whether the device reported a key as pressed briefly or held.
+/// Whether a key was pressed briefly or held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]

@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use base64::Engine;
 use smed_client::{API_VERSION, ClientMessage, DeviceInfo, MAX_MESSAGE, ServerMessage, to_line};
 
-use crate::config::LcdSettings;
+use crate::config::{KeySettings, LcdSettings};
 use crate::core::{Action, Core};
 use crate::device::HidDevice;
 use crate::frame;
@@ -189,14 +189,15 @@ impl State {
 
 impl Shared {
     pub fn new() -> Arc<Self> {
-        Self::with_settings(LcdSettings::default())
+        Self::with_settings(LcdSettings::default(), KeySettings::default())
     }
 
-    /// With the LCD settings from the config file.
-    pub fn with_settings(settings: LcdSettings) -> Arc<Self> {
+    /// With the settings from the config file.
+    pub fn with_settings(lcd: LcdSettings, keys: KeySettings) -> Arc<Self> {
         Arc::new(Self {
             state: Mutex::new(State {
-                lcd: Lcd::new(settings),
+                core: Core::new(keys.long_press()),
+                lcd: Lcd::new(lcd),
                 ..State::default()
             }),
             lcd_wake: Condvar::new(),
@@ -216,7 +217,8 @@ impl Shared {
         self.lcd_wake.notify_all();
     }
 
-    /// Runs `device` until it goes away: the init sequence, then every report through the core.
+    /// Runs `device` until it goes away: the init sequence, then every report through the core,
+    /// which also gets the time when a key press is due to change (a long press, a short one's end).
     /// `path` is its node (for spnav clients), `lcd` its LCD interface, if it could be claimed.
     /// Returns the read error that ended it, or `Ok` at end of file.
     pub fn run_device(
@@ -239,11 +241,18 @@ impl Shared {
         }
         let mut buf = [0_u8; REPORT_BUFFER];
         let result = loop {
-            match device.read_report(&mut buf) {
-                Ok(0) => break Ok(()),
+            let deadline = self.state().core.next_deadline();
+            let timeout = deadline.map(|at| at.saturating_duration_since(Instant::now()));
+            let read = device.read_report(&mut buf, timeout);
+            let now = Instant::now();
+            match read {
+                Ok(Some(0)) => break Ok(()),
                 Ok(len) => {
                     let mut state = self.state();
-                    let actions = state.core.on_report(&buf[..len]);
+                    let actions = match len {
+                        Some(len) => state.core.on_report(&buf[..len], now),
+                        None => state.core.tick(now),
+                    };
                     state.apply(actions);
                 }
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
@@ -1027,8 +1036,16 @@ mod tests {
             text_size: TextSize::Large,
             theme: Theme::Dark,
         };
-        let shared = Shared::with_settings(settings);
-        assert_eq!(shared.state().lcd.settings(), settings);
+        let keys = KeySettings { long_press_ms: 300 };
+        let shared = Shared::with_settings(settings, keys);
+        let mut state = shared.state();
+        assert_eq!(state.lcd.settings(), settings);
+        let now = Instant::now();
+        state.core.on_report(&keys_report(0x1c, &[13]), now);
+        assert_eq!(
+            state.core.next_deadline(),
+            Some(now + Duration::from_millis(300))
+        );
     }
 
     /// A device that reads as scripted: a report or an error, end of file once the script is
@@ -1046,14 +1063,14 @@ mod tests {
     }
 
     impl HidDevice for ScriptedDevice {
-        fn read_report(&self, buf: &mut [u8]) -> io::Result<usize> {
+        fn read_report(&self, buf: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
             match self.0.lock().unwrap().pop_front() {
                 Some(Ok(report)) => {
                     buf[..report.len()].copy_from_slice(&report);
-                    Ok(report.len())
+                    Ok(Some(report.len()))
                 }
                 Some(Err(error)) => Err(error),
-                None => Ok(0),
+                None => Ok(Some(0)),
             }
         }
 
@@ -1064,6 +1081,104 @@ mod tests {
         fn set_feature(&self, _: &[u8]) -> io::Result<()> {
             Ok(())
         }
+    }
+
+    /// Shift held, key 1 held long, both released at the same moment, as recorded from the device
+    /// (#33): which reports come depends on the long-press mask it was given. The motion at the
+    /// end marks the time after the release, before the device goes.
+    struct ShiftAndLongKey {
+        start: Instant,
+        masked: Mutex<bool>,
+        next: AtomicUsize,
+    }
+
+    impl ShiftAndLongKey {
+        fn script(&self) -> Vec<(u64, Vec<u8>)> {
+            let motion = vec![0x01, 1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0];
+            if *self.masked.lock().unwrap() {
+                vec![
+                    (0, keys_report(0x1c, &[25])),
+                    (700, keys_report(0x1d, &[13])),
+                    (705, keys_report(0x1c, &[25])),
+                    (800, keys_report(0x1d, &[])),
+                    (900, motion),
+                ]
+            } else {
+                vec![
+                    (0, keys_report(0x1c, &[25])),
+                    (30, keys_report(0x1c, &[13, 0, 25])),
+                    (800, keys_report(0x1c, &[])),
+                    (900, motion),
+                ]
+            }
+        }
+    }
+
+    impl HidDevice for ShiftAndLongKey {
+        fn read_report(
+            &self,
+            buf: &mut [u8],
+            timeout: Option<Duration>,
+        ) -> io::Result<Option<usize>> {
+            let script = self.script();
+            let Some((at, report)) = script.get(self.next.load(Ordering::SeqCst)) else {
+                return Ok(Some(0));
+            };
+            let due = self.start + Duration::from_millis(*at);
+            let wait = due.saturating_duration_since(Instant::now());
+            if let Some(timeout) = timeout.filter(|&timeout| timeout < wait) {
+                std::thread::sleep(timeout);
+                return Ok(None);
+            }
+            std::thread::sleep(wait);
+            self.next.fetch_add(1, Ordering::SeqCst);
+            buf[..report.len()].copy_from_slice(report);
+            Ok(Some(report.len()))
+        }
+
+        fn write_output(&self, _: &[u8]) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn set_feature(&self, report: &[u8]) -> io::Result<()> {
+            if report[0] == 0x14 {
+                *self.masked.lock().unwrap() = report[1..].iter().any(|&byte| byte != 0);
+            }
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn shift_goes_up_with_a_long_pressed_key_released_at_the_same_moment() {
+        let shared = Shared::new();
+        let (_client, mut reader) = hello(&shared, 1, "app");
+        let device = Arc::new(ShiftAndLongKey {
+            start: Instant::now(),
+            masked: Mutex::new(false),
+            next: AtomicUsize::new(0),
+        });
+        shared.run_device(device, info(), None, None).unwrap();
+        let mut seen = Vec::new();
+        loop {
+            match read(&mut reader) {
+                ServerMessage::Key {
+                    key, press, down, ..
+                } => seen.push((key, press, down)),
+                ServerMessage::Motion { .. } => break,
+                _ => {}
+            }
+        }
+        let event = |key: &str, press, down| (key.to_owned(), press, down);
+        assert_eq!(
+            seen,
+            vec![
+                event("shift", Press::Short, true),
+                event("1", Press::Long, true),
+                event("shift", Press::Short, false),
+                event("1", Press::Long, false),
+            ],
+            "everything is up before the device moves on"
+        );
     }
 
     #[test]
@@ -1203,6 +1318,11 @@ mod tests {
         bytes
     }
 
+    /// No report until the next long press or the end of a short one is due.
+    fn silence() -> Vec<u8> {
+        Vec::new()
+    }
+
     #[test]
     fn a_key_with_a_command_calls_the_focused_client_back() {
         let shared = Shared::new();
@@ -1229,10 +1349,13 @@ mod tests {
         let device = Arc::new(Fake::with_reports([
             keys_report(0x1c, &[13]),
             keys_report(0x1c, &[]),
+            silence(),
             keys_report(0x1c, &[14]),
             keys_report(0x1c, &[]),
-            keys_report(0x1d, &[13]),
-            keys_report(0x1d, &[]),
+            silence(),
+            keys_report(0x1c, &[13]),
+            silence(),
+            keys_report(0x1c, &[]),
         ]));
         shared.run_device(device, info(), None, None).unwrap();
 
@@ -1312,8 +1435,10 @@ mod tests {
         let device = Arc::new(Fake::with_reports([
             keys_report(0x1c, &[13]),
             keys_report(0x1c, &[]),
-            keys_report(0x1d, &[13]),
-            keys_report(0x1d, &[]),
+            silence(),
+            keys_report(0x1c, &[13]),
+            silence(),
+            keys_report(0x1c, &[]),
         ]));
         shared.run_device(device, info(), None, None).unwrap();
         let commands: Vec<_> = exchange(&mut owner, &mut owner_reader, &[])
@@ -1458,11 +1583,12 @@ mod tests {
         let device = Arc::new(Fake::with_reports([
             keys_report(0x1c, &[3]),
             keys_report(0x1c, &[]),
-            keys_report(0x1d, &[3]),
+            silence(),
+            keys_report(0x1c, &[3]),
+            silence(),
             keys_report(0x1c, &[]),
-            keys_report(0x1d, &[]),
-            keys_report(0x1d, &[26]),
-            keys_report(0x1d, &[]),
+            keys_report(0x1c, &[26]),
+            keys_report(0x1c, &[]),
             motion([1, 100, -5], [0, 0, 350]),
             motion([1, 0, 0], [0, 1, 0]),
             motion([0, 0, 0], [0, 0, 0]),
@@ -1474,7 +1600,7 @@ mod tests {
             .run_device(device, info(), Some("/dev/hidraw7".into()), None)
             .unwrap();
 
-        // The v1 client: the device, T short, T long as Bottom (7), Ctrl long held as Ctrl.
+        // The v1 client: the device, T short, T long as Bottom (7), Ctrl.
         assert_eq!(spnav_read(&mut v1), [3, 0, 0, 0x20e, 0x256f, 0xc633, 0, 0]);
         assert_eq!(spnav_read(&mut v1), [1, 3, 1, 0, 0, 0, 0, 0]);
         assert_eq!(spnav_read(&mut v1), [2, 3, 0, 0, 0, 0, 0, 0]);

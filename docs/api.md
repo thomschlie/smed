@@ -86,19 +86,22 @@ report.
 
 - `id` is the 3Dx button ID the device reports. It equals Blender's NDOF enum (docs/protocol.md,
   "Key numbering"). `key` is the printed key's name from the table below.
-- `press` is `"short"` or `"long"`. For 1–12, T, R, F, Roll, ISO and V1–V3 **the device decides
-  which**:
-  - Short: the device sends nothing at key-down. At release it reports the key for about
-    100 ms. So a short press arrives as `down` and then `up` about 100 ms later, **after** the
-    finger has left the key. Act on `down`.
-  - Long: once the hold threshold passes (about 1.2 s), the device reports the key as
-    long-pressed. Then `down` arrives while the key is still held, and `up` arrives at release.
+- `press` is `"short"` or `"long"`. For 1–12, T, R, F, Roll, ISO and V1–V3 **smed decides
+  which**, by how long the key is held:
+  - Short: nothing is sent at key-down. At release `down` arrives, and `up` about 100 ms later,
+    **after** the finger has left the key. Act on `down`. If the key is pressed again within that
+    time, its `up` arrives then.
+  - Long: once the key has been held for the long-press time (500 ms, `[keys] long_press_ms` in
+    smed's config file), `down` arrives while the key is still held, and `up` arrives at release.
 - Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space are always `"short"`: `down`
-  arrives at key-down and `up` at release, however long the key is held (docs/protocol.md,
-  "Short vs. long press").
-- One physical press is either short or long, never both. If a second key is pressed before the
-  threshold, the device reports the held key at once: it is `"short"` then and does not become
-  long. Its `up` arrives when the threshold passes or at release, whichever is first.
+  arrives at key-down and `up` at release, however long the key is held, with one exception:
+  if Alt, Shift or Ctrl is released while a key pressed with it is not yet known to be short or
+  long, its `up` arrives right after that key's `down`. So Shift + 1 stays Shift + 1, whichever
+  finger leaves first. The `up` is late by the long-press time at most.
+- One physical press is either short or long, never both, and each key counts for itself: another
+  key pressed meanwhile changes nothing.
+- When the device is unplugged, every key a client knows as down gets its `up`. A press that was
+  not yet short or long is dropped.
 - smed attaches no meaning to any key, the Lock key included (see below). Deciding what T long
   does is the app's job. 3DxWare's defaults are T → bottom, R → left, F → back, Roll → roll
   the other way, ISO → the other ISO view, V1–V3 → save the view.
@@ -121,7 +124,7 @@ An ID that is not in the table is still sent, with `key` set to `"id<N>"`.
 
 ### Rotation lock
 
-The lock is smed's state, not a client's. A `down` of the Lock key (short or long) toggles it.
+The lock is smed's state, not a client's. A `down` of the Lock key toggles it.
 smed then lights the LED by the key, zeroes `r` in every `motion`, and sends `lock` to every
 client. The `key` event for Lock is sent as well. The lock survives clients coming and going
 and a re-plug of the device, but not a restart of smed.

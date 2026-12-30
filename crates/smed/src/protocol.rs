@@ -5,7 +5,6 @@ pub const REPORT_MOTION: u8 = 0x01;
 pub const REPORT_ROTATION: u8 = 0x02;
 pub const REPORT_LEGACY_KEYS: u8 = 0x03;
 pub const REPORT_KEYS: u8 = 0x1c;
-pub const REPORT_LONG_KEYS: u8 = 0x1d;
 /// Output report: LED bitmask.
 pub const REPORT_LED: u8 = 0x04;
 
@@ -14,11 +13,9 @@ pub const REPORT_LED: u8 = 0x04;
 pub enum Report {
     /// All six axes (report 0x01, 13 bytes): x, y, z, rx, ry, rz.
     Motion { t: [i16; 3], r: [i16; 3] },
-    /// Keys pressed (0x1c), for those in the long-press mask only after a short press: their 3Dx
-    /// IDs, sorted, no zeros.
+    /// Keys down (0x1c): their 3Dx IDs, sorted, no zeros. From key-down until release, as smed
+    /// leaves the device's long-press key mask empty (init.rs); so 0x1d never comes.
     Keys(Vec<u8>),
-    /// Keys held past the long-press threshold (0x1d): their 3Dx IDs, sorted, no zeros.
-    LongKeys(Vec<u8>),
     /// The legacy key bitmask (0x03); smed reads keys from 0x1c instead.
     LegacyKeys(u32),
     /// A report smed does not use (or a 0x01/0x02 too short to hold six axes).
@@ -48,7 +45,6 @@ pub fn decode(bytes: &[u8]) -> Option<Report> {
             payload[0], payload[1], payload[2], payload[3],
         ])),
         REPORT_KEYS => Report::Keys(ids(payload)),
-        REPORT_LONG_KEYS => Report::LongKeys(ids(payload)),
         other => Report::Other(other),
     })
 }
@@ -86,8 +82,8 @@ mod tests {
         report[1] = 3; // T
         report[5] = 175; // Tab
         assert_eq!(decode(&report), Some(Report::Keys(vec![3, 175])));
-        report[0] = 0x1d;
-        assert_eq!(decode(&report), Some(Report::LongKeys(vec![3, 175])));
+        report[0] = 0x1d; // the device's own long presses, which smed switches off
+        assert_eq!(decode(&report), Some(Report::Other(0x1d)));
         assert_eq!(decode(&[0x1c; 1]), Some(Report::Keys(vec![])));
     }
 
