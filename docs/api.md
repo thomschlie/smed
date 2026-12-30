@@ -32,7 +32,7 @@ The client speaks first:
 smed answers with its own `hello`, then a `state` message, and with API 2 an `lcd` message:
 
 ```json
-{"type":"hello","api":2,"server":"smed 0.2.1"}
+{"type":"hello","api":2,"server":"smed 0.2.2"}
 {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false,"lcd":true}
 {"type":"lcd","owner":false,"brightness":100,"text_size":"small","theme":"light"}
 ```
@@ -40,7 +40,7 @@ smed answers with its own `hello`, then a `state` message, and with API 2 an `lc
 With `"api":1` the same handshake is `hello` and `state` without the `lcd` field:
 
 ```json
-{"type":"hello","api":1,"server":"smed 0.2.1"}
+{"type":"hello","api":1,"server":"smed 0.2.2"}
 {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false}
 ```
 
@@ -251,7 +251,7 @@ is reported that is only out of order.
 
 ```text
 > {"type":"hello","api":1,"client":"smectl"}
-< {"type":"hello","api":1,"server":"smed 0.2.1"}
+< {"type":"hello","api":1,"server":"smed 0.2.2"}
 < {"type":"state","device":{"vid":9583,"pid":50739,"name":"3Dconnexion SpaceMouse Enterprise","firmware":"4.42"},"lock":false}
 < {"type":"motion","t":[0,-12,3],"r":[5,0,0]}
 < {"type":"key","key":"lock","id":27,"press":"short","down":true}
@@ -265,7 +265,7 @@ With API 2:
 
 ```text
 > {"type":"hello","api":2,"client":"smectl"}
-< {"type":"hello","api":2,"server":"smed 0.2.1"}
+< {"type":"hello","api":2,"server":"smed 0.2.2"}
 < {"type":"state","device":null,"lock":false,"lcd":false}
 < {"type":"lcd","owner":false,"brightness":100,"text_size":"small","theme":"light"}
 > {"type":"focus","on":true}
