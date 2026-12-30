@@ -61,9 +61,11 @@ Ctrl 26, Lock 27, Enter 36, Delete 37, 11 77, 12 78, V1–V3 103–105, Tab 175,
 are the values of Blender's NDOF button list, so Blender needs no mapping. spacenavd numbers the
 same keys 0–30; a program configured for that numbering needs its keys assigned again.
 
-A short press is a press and a release, sent when the device reports it (after the key went up,
-docs/protocol.md). A long press is a press when the device reports it held and a release when
-the key goes up, by this table, after 3DxWare's own:
+Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space go out as a press at key-down
+and a release when the key goes up: a held Ctrl stays held. For the other keys the device tells
+short from long presses itself (docs/protocol.md, "Short vs. long press"). A short press is then a
+press and a release, sent after the key went up. A long press is a press when the device reports
+it held and a release when the key goes up, by this table, after 3DxWare's own:
 
 | Key | Long press sends |
 | --- | --- |
@@ -73,7 +75,7 @@ the key goes up, by this table, after 3DxWare's own:
 | Roll 9 | Roll CCW 10 |
 | ISO 11 | ISO2 12 |
 | V1–V3 103–105 | Save V1–V3 139–141 |
-| every other key | its own ID, held: a held Ctrl stays held |
+| 1–12 | its own ID, held |
 
 The Lock key toggles smed's rotation lock and goes out as button 27 as well.
 

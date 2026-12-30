@@ -86,13 +86,19 @@ report.
 
 - `id` is the 3Dx button ID the device reports. It equals Blender's NDOF enum (docs/protocol.md,
   "Key numbering"). `key` is the printed key's name from the table below.
-- `press` is `"short"` or `"long"`. **The device decides which**:
+- `press` is `"short"` or `"long"`. For 1–12, T, R, F, Roll, ISO and V1–V3 **the device decides
+  which**:
   - Short: the device sends nothing at key-down. At release it reports the key for about
     100 ms. So a short press arrives as `down` and then `up` about 100 ms later, **after** the
     finger has left the key. Act on `down`.
-  - Long: once the hold threshold passes, the device reports the key as long-pressed. Then
-    `down` arrives while the key is still held, and `up` arrives at release.
-- One physical press is either short or long, never both.
+  - Long: once the hold threshold passes (about 1.2 s), the device reports the key as
+    long-pressed. Then `down` arrives while the key is still held, and `up` arrives at release.
+- Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space are always `"short"`: `down`
+  arrives at key-down and `up` at release, however long the key is held (docs/protocol.md,
+  "Short vs. long press").
+- A key pressed alone is either short or long, never both. With a second key pressed meanwhile the
+  device has been seen (once) to report a held key as short first and then as long too: `down`
+  short, `down` long, `up` short, `up` long.
 - smed attaches no meaning to any key, the Lock key included (see below). Deciding what T long
   does is the app's job. 3DxWare's defaults are T → bottom, R → left, F → back, Roll → roll
   the other way, ISO → the other ISO view, V1–V3 → save the view.
