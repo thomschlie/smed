@@ -14,7 +14,8 @@ pub const REPORT_LED: u8 = 0x04;
 pub enum Report {
     /// All six axes (report 0x01, 13 bytes): x, y, z, rx, ry, rz.
     Motion { t: [i16; 3], r: [i16; 3] },
-    /// Keys reported after a short press (0x1c): their 3Dx IDs, sorted, no zeros.
+    /// Keys pressed (0x1c), for those in the long-press mask only after a short press: their 3Dx
+    /// IDs, sorted, no zeros.
     Keys(Vec<u8>),
     /// Keys held past the long-press threshold (0x1d): their 3Dx IDs, sorted, no zeros.
     LongKeys(Vec<u8>),

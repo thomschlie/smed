@@ -96,7 +96,9 @@ report.
 - Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space are always `"short"`: `down`
   arrives at key-down and `up` at release, however long the key is held (docs/protocol.md,
   "Short vs. long press").
-- One physical press is either short or long, never both.
+- A key pressed alone is either short or long, never both. With a second key pressed meanwhile the
+  device has been seen (once) to report a held key as short first and then as long too: `down`
+  short, `down` long, `up` short, `up` long.
 - smed attaches no meaning to any key, the Lock key included (see below). Deciding what T long
   does is the app's job. 3DxWare's defaults are T → bottom, R → left, F → back, Roll → roll
   the other way, ISO → the other ISO view, V1–V3 → save the view.

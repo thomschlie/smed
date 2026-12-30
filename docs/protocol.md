@@ -127,8 +127,8 @@ The host chooses per key who decides, with the mask in feature report 0x14 [init
 - **Bit clear** (all keys, as plugged in): 0x03 + 0x1c carry the key from key-down until release,
   however long it is held, and 0x1d never comes for it. A host that wants long presses has to
   time them, as spacenavd's `bnhold` does. (0x03 only for the keys that have a bit there.)
-- **Bit set:** the device decides itself, as described below. A timer in the host then never sees
-  the key held.
+- **Bit set:** the device decides itself, as described below. A timer in the host then does not see
+  the key held, as long as it is pressed alone.
 
 A new 0x14 replaces the mask; unplugging clears it. Feature report `13 1a` changes nothing here.
 
@@ -143,17 +143,23 @@ The bits count the 31 keys in this order, which is not 0x03's:
 | 26–28 | V1–V3 | set |
 | 29, 30 | Tab, Space | clear |
 
-Measured: which of the 31 keys `fc ff 07 1c` selects, and the exact bits of Menu (0), T (2), 1 (7)
-and V1 (26). The order inside a group is inferred from the button IDs.
+Measured: which 20 of the 31 keys `fc ff 07 1c` selects, and the exact bits of Menu (0), T (2),
+1 (7) and V1 (26). **The rest of the table is inferred**, the groups as well as the order inside
+them: it is the order of the button IDs with 11 and 12 moved up behind 10, and it fits everything
+measured.
 
-For the keys selected, measured [cap-keys], [cap-long]:
+For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
 
 - **Short press:** nothing at key-down; at release (or shortly after) it sends 0x03 + 0x1c with
   the key, then both zeroed ~100 ms later. So a host never sees how long a short press lasted.
 - **Long press:** once the hold threshold passes it sends **0x1d with the key's own ID**, then
   0x03 + 0x1c zeroed; at release 0x1d zeroed. No 0x1c for that press at all. The threshold is
-  about 1.2 s, the same for 1, 12, T, ISO and V1 (rough: presses on a cue, less the reaction
+  about 1.2 s, the same for 12, T, ISO and V1 (rough: presses on a cue, less the reaction
   time) [mask-test]. Menu, which 3DxWare leaves out, long-presses too once its bit is set.
+- **With a second key** (seen once, both keys selected) [mask-test]: key 7 was touched while key 1
+  was held. The device sent 0x1c with both at once, then 0x1c with key 1 alone for about 1.2 s,
+  then 0x1d with key 1, 0x1c zeroed, and 0x1d zeroed at release. So one press can come as both
+  short and long.
 - 0x1d does **not** carry the "opposite" ID. 3DxWare (and Blender on Windows, via `Base.xml`)
   map it: T → BOTTOM 7, R → LEFT 4, F → BACK 8, Roll → ROLL_CCW 10, ISO → ISO2 12,
   V1–V3 → SAVE_V1–V3 139–141. smed does this mapping on its spnav socket
@@ -163,6 +169,7 @@ For the keys selected, measured [cap-keys], [cap-long]:
 
 ## Open
 
+- Two selected keys at once (see "Short vs. long press"): seen once, not tested on purpose.
 - The exact long-press threshold (about 1.2 s): key-down is not visible on USB for a selected key,
   so it needs a video.
 - The LED report, and which LED spacenavd's `led=` drives.
