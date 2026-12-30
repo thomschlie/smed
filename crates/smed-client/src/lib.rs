@@ -733,10 +733,10 @@ mod tests {
     #[test]
     fn server_messages_match_the_spec() {
         round_trip_server(
-            r#"{"type":"hello","api":1,"server":"smed 0.2.1"}"#,
+            r#"{"type":"hello","api":1,"server":"smed 0.2.2"}"#,
             ServerMessage::Hello {
                 api: 1,
-                server: "smed 0.2.1".into(),
+                server: "smed 0.2.2".into(),
             },
         );
         round_trip_server(
@@ -783,10 +783,10 @@ mod tests {
             },
         );
         round_trip_server(
-            r#"{"type":"hello","api":2,"server":"smed 0.2.1"}"#,
+            r#"{"type":"hello","api":2,"server":"smed 0.2.2"}"#,
             ServerMessage::Hello {
                 api: 2,
-                server: "smed 0.2.1".into(),
+                server: "smed 0.2.2".into(),
             },
         );
         round_trip_server(

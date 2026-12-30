@@ -3,7 +3,12 @@
 All notable changes to `smed-client`. The crate follows [Semantic Versioning](https://semver.org/);
 as long as the major version is 0, a new minor version (0.x) may break code.
 
-## Unreleased (0.2.1)
+## 0.2.2 (2026-12-30)
+
+No change to the code, only to the wording of the documentation. The version follows smed's
+([its changelog](https://github.com/thomschlie/smed/blob/master/crates/smed/CHANGELOG.md)).
+
+## 0.2.1 (2026-12-05)
 
 ### Added
 
