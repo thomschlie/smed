@@ -156,10 +156,12 @@ For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
   0x03 + 0x1c zeroed; at release 0x1d zeroed. No 0x1c for that press at all. The threshold is
   about 1.2 s, the same for 12, T, ISO and V1 (rough: presses on a cue, less the reaction
   time) [mask-test]. Menu, which 3DxWare leaves out, long-presses too once its bit is set.
-- **With a second key** (seen once, both keys selected) [mask-test]: key 7 was touched while key 1
-  was held. The device sent 0x1c with both at once, then 0x1c with key 1 alone for about 1.2 s,
-  then 0x1d with key 1, 0x1c zeroed, and 0x1d zeroed at release. So one press can come as both
-  short and long.
+- **With a second key** pressed before the threshold (1 + 7, T + R, 1 + Shift) [two-keys-test]:
+  the device sends 0x1c with both keys at once, then 0x1c with the held key alone, and when the
+  threshold passes 0x1d with the held key, then 0x1c zeroed; 0x1d zeroed at release. So the
+  device reports one press as short and as long; smed keeps it short. A second key after the
+  threshold, or a selected key pressed while Shift is held, changes nothing: that key comes as
+  short or long as if alone.
 - 0x1d does **not** carry the "opposite" ID. 3DxWare (and Blender on Windows, via `Base.xml`)
   map it: T → BOTTOM 7, R → LEFT 4, F → BACK 8, Roll → ROLL_CCW 10, ISO → ISO2 12,
   V1–V3 → SAVE_V1–V3 139–141. smed does this mapping on its spnav socket
@@ -169,7 +171,6 @@ For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
 
 ## Open
 
-- Two selected keys at once (see "Short vs. long press"): seen once, not tested on purpose.
 - The exact long-press threshold (about 1.2 s): key-down is not visible on USB for a selected key,
   so it needs a video.
 - The LED report, and which LED spacenavd's `led=` drives.
@@ -210,6 +211,10 @@ For the keys selected, each pressed alone, measured [cap-keys], [cap-long]:
   for 3–7 s with no init, `13 1a` alone, `14 fc ff 07 1c` alone, both, and no init again;
   replugged before each run.
 - [mask-test] hidraw test on Linux, 2026-12-30: all 31 keys held with no init and again after
-  `14 fc ff 07 1c`; then Menu, T, 1 and V1 with the masks `85 00 00 00` and `05 00 00 04` (Menu
+  `14 fc ff 07 1c`; 1, T, 12 and ISO on a cue with that mask (the threshold); then Menu, T, 1 and
+  V1 with the masks `85 00 00 00` and `05 00 00 04` (Menu
   only with the first).
+- [two-keys-test] hidraw test on Linux, 2026-12-30, mask `fc ff 07 1c`: a key held and a second
+  one tapped before or after the threshold (1 + 7, T + R, 1 + Shift), and Shift held with 1 tapped
+  or held.
 - [trial] our test of stock spacenavd 1.4 with Blender 5.3 on Fedora 44, 2026-11-12.
