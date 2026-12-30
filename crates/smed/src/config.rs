@@ -7,11 +7,15 @@
 //! text_size = "small"   # or "large"
 //! theme = "light"       # or "dark"
 //!
+//! [keys]
+//! long_press_ms = 500   # 200-2000: from here on a press is long
+//!
 //! [spnav]
 //! enabled = true        # false: no spacenavd/libspnav socket (docs/spnav.md)
 //! ```
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::Deserialize;
 use smed_client::{TextSize, Theme};
@@ -38,6 +42,29 @@ impl Default for LcdSettings {
 /// Feature report 0x11 takes 0-100 (docs/protocol.md).
 pub const MAX_BRIGHTNESS: u8 = 100;
 
+/// How smed reads the keys.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct KeySettings {
+    /// How long a key is held to be a long press, in milliseconds.
+    pub long_press_ms: u64,
+}
+
+impl Default for KeySettings {
+    fn default() -> Self {
+        Self { long_press_ms: 500 }
+    }
+}
+
+impl KeySettings {
+    pub fn long_press(&self) -> Duration {
+        Duration::from_millis(self.long_press_ms)
+    }
+}
+
+/// Below, normal typing would count as long presses; above, a long press seems not to work.
+const LONG_PRESS_MS: std::ops::RangeInclusive<u64> = 200..=2000;
+
 /// The spacenavd/libspnav socket (docs/spnav.md).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -56,6 +83,7 @@ impl Default for SpnavSettings {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub lcd: LcdSettings,
+    pub keys: KeySettings,
     pub spnav: SpnavSettings,
 }
 
@@ -63,6 +91,8 @@ impl Config {
     pub fn parse(text: &str) -> Result<Self, String> {
         let mut config: Self = toml::from_str(text).map_err(|e| e.to_string())?;
         config.lcd.brightness = config.lcd.brightness.min(MAX_BRIGHTNESS);
+        let long_press = &mut config.keys.long_press_ms;
+        *long_press = (*long_press).clamp(*LONG_PRESS_MS.start(), *LONG_PRESS_MS.end());
         Ok(config)
     }
 
@@ -127,6 +157,25 @@ mod tests {
                 .brightness,
             40
         );
+    }
+
+    #[test]
+    fn the_long_press_time_is_read_and_kept_in_range() {
+        let long_press = |text: &str| Config::parse(text).unwrap().keys.long_press();
+        assert_eq!(long_press(""), Duration::from_millis(500));
+        for (set, used) in [
+            (350, 350),
+            (200, 200),
+            (0, 200),
+            (2000, 2000),
+            (60000, 2000),
+        ] {
+            assert_eq!(
+                long_press(&format!("[keys]\nlong_press_ms = {set}\n")),
+                Duration::from_millis(used)
+            );
+        }
+        assert!(Config::parse("[keys]\nlongpress_ms = 400\n").is_err());
     }
 
     #[test]

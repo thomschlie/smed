@@ -62,10 +62,13 @@ are the values of Blender's NDOF button list, so Blender needs no mapping. space
 same keys 0–30; a program configured for that numbering needs its keys assigned again.
 
 Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space go out as a press at key-down
-and a release when the key goes up: a held Ctrl stays held. For the other keys the device tells
-short from long presses itself (docs/protocol.md, "Short vs. long press"). A short press is then a
-press and a release, sent after the key went up. A long press is a press when the device reports
-it held and a release when the key goes up, by this table, after 3DxWare's own:
+and a release when the key goes up: a held Ctrl stays held. Only the release of Alt, Shift or Ctrl
+can come a little later, after a key pressed with it, as [api.md](api.md) describes; any other
+key whose press is sent before that arrives with the modifier still down. For the other keys smed tells short
+from long presses by how long they are held ([api.md](api.md), "key"). A short press is then a
+press and a release, sent after the key went up. A long press is a press once the key has been held
+for the long-press time (500 ms unless set otherwise) and a release when the key goes up. It goes
+out as the button in this table, after 3DxWare's own:
 
 | Key | Long press sends |
 | --- | --- |

@@ -1,7 +1,9 @@
 //! What the device needs after it appears. 3DxWare's sequence (docs/protocol.md): feature
 //! `15 64`, `11 64`, output `04 01`, feature `13 1a`, `11 64`, `14 fc ff 07 1c`. smed sends the
-//! same, with the LED report for the lock state it keeps; the LCD thread then sends brightness
-//! and frames (daemon.rs).
+//! same, with two differences: the LED report is the one for the lock state it keeps, and the
+//! long-press key mask (`14`) is empty. The device's own long-press detection can lose the release
+//! of a second key (docs/protocol.md); smed times long presses itself (core.rs). The LCD thread
+//! then sends brightness and frames (daemon.rs).
 
 use std::io;
 
@@ -21,7 +23,7 @@ pub const SEQUENCE: [Step; 6] = [
     Step::Led,
     Step::Feature(&[0x13, 0x1a]),
     Step::Feature(&[0x11, 0x64]),
-    Step::Feature(&[0x14, 0xfc, 0xff, 0x07, 0x1c]),
+    Step::Feature(&[0x14, 0x00, 0x00, 0x00, 0x00]),
 ];
 
 /// Runs [`SEQUENCE`], with `led` as the LED report.
@@ -41,7 +43,7 @@ mod tests {
     use crate::device::{Fake, Written};
 
     #[test]
-    fn init_sends_3dxware_sequence_with_our_led() {
+    fn init_sends_3dxware_sequence_with_our_led_and_no_long_press_keys() {
         let device = Fake::default();
         run(&device, &[0x04, 0x03]).unwrap();
         assert_eq!(
@@ -52,7 +54,7 @@ mod tests {
                 Written::Output(vec![0x04, 0x03]),
                 Written::Feature(vec![0x13, 0x1a]),
                 Written::Feature(vec![0x11, 0x64]),
-                Written::Feature(vec![0x14, 0xfc, 0xff, 0x07, 0x1c]),
+                Written::Feature(vec![0x14, 0x00, 0x00, 0x00, 0x00]),
             ]
         );
     }
