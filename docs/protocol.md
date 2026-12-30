@@ -26,10 +26,10 @@ EP 0x82 and OUT EP 0x03.
 | 0x02 | in | rotation rx, ry, rz on older devices; not seen from the Enterprise so far | [blender], [spnav] |
 | 0x03 | in | legacy button bitmask, 4 bytes LE; only 22 of the 31 keys have a bit (table below) | [cap-keys] |
 | 0x1c | in | keys held, as 3Dx button IDs: 12 bytes, one ID per byte, 0 = none; all zero on release. Sent right after 0x03 | [blender], [cap-keys] |
-| 0x1d | in | long press: 12 bytes like 0x1c, the key's **own** ID (T = 3, V1 = 103, key 1 = 13 …); zeroed on release | [cap-long] |
+| 0x1d | in | long press: 12 bytes like 0x1c, the key's **own** ID (T = 3, V1 = 103, key 1 = 13 …); zeroed on release. Only after feature report 0x14 (below) | [cap-long], [init-test] |
 | 0x11 | feature, out | **LCD brightness 0–100**: `11 00` (slider left: dark), `11 32` (middle), `11 64` (right, default). Without it after plug-in the LCD stays dark. 3DxWare resends it with every page change | [trial], [cap-3dx], [cap-bright] |
-| 0x13 | feature, out | `13 1a` once at init; meaning open | [cap-3dx] |
-| 0x14 | feature, out | `14 fc ff 07 1c` 2× at init; meaning open (a key mask? `0x1c07fffc`) | [cap-3dx] |
+| 0x13 | feature, out | `13 1a` once at init; meaning open. Not needed for long presses | [cap-3dx], [init-test] |
+| 0x14 | feature, out | `14 fc ff 07 1c` 2× at init: **makes the device tell short from long presses itself** (see "Short vs. long press"), until it is unplugged. Meaning of the single bytes open (a key mask? `0x1c07fffc`) | [cap-3dx], [init-test] |
 | 0x15 | feature, out | `15 64` once at init; not touched by the LCD brightness slider, so probably the key/ring backlight level (no UI for it seen yet) | [cap-3dx], [cap-bright] |
 | 0x04 | output (interrupt OUT EP 0x03) | LED bitmask: bit 1 (`0x02`) = rotation-lock LED (small blue LED by the Lock key), bit 0 always set (blue ring/backlight? open). `04 03` lock on, `04 01` off. The **host** toggles it: the device only reports the Lock key (ID 27) | [cap-keys], [cap-lock], photos |
 
@@ -88,7 +88,8 @@ visible change.
 ## Key numbering
 
 Measured on the device with 3DxWare 10.9.15 [cap-keys]: each press sends 0x03 then 0x1c
-(4 ms apart), each release the same two reports zeroed (~100 ms press).
+(4 ms apart), each release the same two reports zeroed (~100 ms press; that is after 3DxWare's
+init, see "Short vs. long press").
 
 | Key | 0x03 bit | 0x1c ID | Blender enum (GHOST) | spacenavd 1.4 index |
 | --- | --- | --- | --- | --- |
@@ -121,7 +122,15 @@ numbers them 0–30 and its `bnmap` cannot reach IDs ≥ 64.
 
 ## Short vs. long press
 
-Measured [cap-keys], [cap-long]: the device decides short vs. long itself.
+The host chooses who decides, with feature report `14 fc ff 07 1c` [init-test]:
+
+- **Without it** (as plugged in): 0x03 + 0x1c carry the key from key-down until release, however
+  long it is held, and 0x1d never comes. A host that wants long presses has to time them, as
+  spacenavd's `bnhold` does. `13 1a` alone changes nothing here.
+- **After it** the device decides itself, as described below, until it is unplugged. 3DxWare and
+  smed both send it at init. A timer in the host then never sees a held key.
+
+With the report sent, measured [cap-keys], [cap-long]:
 
 - **Short press:** nothing at key-down; at release (or shortly after) it sends 0x03 + 0x1c with
   the key, then both zeroed ~100 ms later. So a host never sees how long a short press lasted.
@@ -142,7 +151,8 @@ Measured [cap-keys], [cap-long]: the device decides short vs. long itself.
 - Whether `0x18` frames are blended by the device; header bytes 11–14.
 - Whether the device needs the current page resent now and then (3DxWare does, every few
   seconds); smed sends a frame only on a change.
-- LCD header bytes 11–14; feature reports 0x13 and 0x14; whether 0x15 is the backlight and
+- LCD header bytes 11–14; feature report 0x13; the single bytes of 0x14 (does it select keys?);
+  whether 0x15 is the backlight and
   bit 0 of output 0x04 the ring.
 
 ## Sources
@@ -172,4 +182,7 @@ Measured [cap-keys], [cap-long]: the device decides short vs. long itself.
   change the rendered frames (host-side rendering).
 - [smed-test] smed 0.2 (development) driving the device on Linux, 2026-11-16: frames from smed,
   checked with photos of the LCD.
+- [init-test] hidraw test on Linux, 2026-12-30, smed and spacenavd not running: T and key 1 held
+  for 3–7 s with no init, `13 1a` alone, `14 fc ff 07 1c` alone, both, and no init again;
+  replugged before each run.
 - [trial] our test of stock spacenavd 1.4 with Blender 5.3 on Fedora 44, 2026-11-12.
