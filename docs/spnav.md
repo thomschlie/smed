@@ -63,8 +63,8 @@ same keys 0–30; a program configured for that numbering needs its keys assigne
 
 Menu, Fit, Esc, Alt, Shift, Ctrl, Lock, Enter, Delete, Tab and Space go out as a press at key-down
 and a release when the key goes up: a held Ctrl stays held. Only the release of Alt, Shift or Ctrl
-can come a little later, after a key pressed with it, as [api.md](api.md) describes; a third key
-pressed until then arrives with the modifier still down. For the other keys smed tells short
+can come a little later, after a key pressed with it, as [api.md](api.md) describes; any other
+key whose press is sent before that arrives with the modifier still down. For the other keys smed tells short
 from long presses by how long they are held ([api.md](api.md), "key"). A short press is then a
 press and a release, sent after the key went up. A long press is a press once the key has been held
 for the long-press time (500 ms unless set otherwise) and a release when the key goes up. It goes

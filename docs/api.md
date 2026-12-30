@@ -97,8 +97,8 @@ report.
   arrives at key-down and `up` at release, however long the key is held, with one exception:
   if Alt, Shift or Ctrl is released while a key pressed with it is not yet known to be short or
   long, its `up` arrives right after that key's `down`. So Shift + 1 stays Shift + 1, whichever
-  finger leaves first. The `up` is late by the long-press time at most. A third key pressed in
-  that time arrives with the modifier still down too.
+  finger leaves first. The `up` is late by the long-press time at most. Any other
+  key whose `down` is sent in that time arrives with the modifier still down too.
 - One physical press is either short or long, never both, and each key counts for itself: another
   key pressed meanwhile changes nothing.
 - When the device is unplugged, every key a client knows as down gets its `up`. A press that was
