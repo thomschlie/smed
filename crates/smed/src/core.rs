@@ -24,6 +24,8 @@ pub struct Core {
     lock: bool,
     short: Vec<u8>,
     long: Vec<u8>,
+    /// Keys in 0x1d whose press went out as short already; they stay short until released.
+    stayed_short: Vec<u8>,
 }
 
 impl Core {
@@ -49,7 +51,7 @@ impl Core {
                 vec![Action::Send(ServerMessage::Motion { t, r })]
             }
             Some(Report::Keys(ids)) => self.keys(Press::Short, ids),
-            Some(Report::LongKeys(ids)) => self.keys(Press::Long, ids),
+            Some(Report::LongKeys(ids)) => self.long_keys(ids),
             Some(Report::LegacyKeys(_) | Report::Other(_)) | None => Vec::new(),
         }
     }
@@ -69,8 +71,23 @@ impl Core {
     /// The device went away: every key still down goes up. The lock stays.
     pub fn device_gone(&mut self) -> Vec<Action> {
         let mut actions = self.keys(Press::Short, Vec::new());
-        actions.extend(self.keys(Press::Long, Vec::new()));
+        actions.extend(self.long_keys(Vec::new()));
         actions
+    }
+
+    /// The keys now in 0x1d. With a second key down, the device reports a held key as short at
+    /// once and as long too when the threshold passes (docs/protocol.md); one press is only one
+    /// of them, so a key already down as short does not become long.
+    fn long_keys(&mut self, mut now: Vec<u8>) -> Vec<Action> {
+        self.stayed_short.retain(|id| now.contains(id));
+        for id in &now {
+            if self.short.contains(id) && !self.long.contains(id) && !self.stayed_short.contains(id)
+            {
+                self.stayed_short.push(*id);
+            }
+        }
+        now.retain(|id| !self.stayed_short.contains(id));
+        self.keys(Press::Long, now)
     }
 
     /// The keys of one kind now down: `up` for those gone, then `down` for the new ones.
@@ -155,6 +172,58 @@ mod tests {
         assert_eq!(
             core.on_report(&keys(0x1d, &[])),
             vec![key("v1", 103, Press::Long, false)]
+        );
+    }
+
+    #[test]
+    fn a_key_held_while_a_second_is_touched_stays_short() {
+        // docs/protocol.md, "With a second key": 1 (ID 13) held, 7 (ID 19) touched before the
+        // long-press threshold.
+        let mut core = Core::new();
+        assert_eq!(
+            core.on_report(&keys(0x1c, &[13, 19])),
+            vec![
+                key("1", 13, Press::Short, true),
+                key("7", 19, Press::Short, true)
+            ]
+        );
+        assert_eq!(
+            core.on_report(&keys(0x1c, &[13])),
+            vec![key("7", 19, Press::Short, false)]
+        );
+        assert!(
+            core.on_report(&keys(0x1d, &[13])).is_empty(),
+            "1 is down as short already"
+        );
+        assert_eq!(
+            core.on_report(&keys(0x1c, &[])),
+            vec![key("1", 13, Press::Short, false)]
+        );
+        // Still the same press: another key's long press beside it does not make it long.
+        assert_eq!(
+            core.on_report(&keys(0x1d, &[13, 3])),
+            vec![key("t", 3, Press::Long, true)]
+        );
+        assert_eq!(
+            core.on_report(&keys(0x1d, &[])),
+            vec![key("t", 3, Press::Long, false)]
+        );
+        // The next press of 1 is a new one.
+        assert_eq!(
+            core.on_report(&keys(0x1d, &[13])),
+            vec![key("1", 13, Press::Long, true)]
+        );
+    }
+
+    #[test]
+    fn a_replug_forgets_a_press_that_stayed_short() {
+        let mut core = Core::new();
+        core.on_report(&keys(0x1c, &[13]));
+        core.on_report(&keys(0x1d, &[13]));
+        assert_eq!(core.device_gone(), vec![key("1", 13, Press::Short, false)]);
+        assert_eq!(
+            core.on_report(&keys(0x1d, &[13])),
+            vec![key("1", 13, Press::Long, true)]
         );
     }
 
